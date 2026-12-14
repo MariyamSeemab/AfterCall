@@ -12,19 +12,44 @@ import {
 } from 'recharts'
 import { TopBar } from '@/components/layout/TopBar'
 import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card'
-import { mockDashboardSummary } from '@/lib/mockData'
-
-const metricRows = [
-  { label: 'Recovery Contact Rate', value: mockDashboardSummary.recovery_contact_rate, format: 'pct', good: '>= 0.7' },
-  { label: 'Ticket Conversion Rate', value: mockDashboardSummary.ticket_conversion_rate, format: 'pct', good: '>= 0.85' },
-  { label: 'Commitment Fulfilment Rate', value: mockDashboardSummary.commitment_fulfilment_rate, format: 'pct', good: '>= 0.9' },
-  { label: 'Customer Confirmation Rate', value: mockDashboardSummary.customer_confirmation_rate, format: 'pct', good: '>= 0.75' },
-]
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SkeletonBlock } from '@/components/ui/Skeleton'
+import { useAnalytics } from '@/lib/data/hooks'
+import { useChartTheme } from '@/lib/useChartTheme'
 
 function pct(v: number) { return `${Math.round(v * 100)}%` }
 
 export function Analytics() {
-  const s = mockDashboardSummary
+  const chart = useChartTheme()
+  const query = useAnalytics()
+  const s = query.data
+
+  if (query.isError || !s) {
+    return (
+      <div>
+        <TopBar title="Analytics" subtitle="Operational metrics and trends" />
+        <div className="p-6 space-y-6">
+          {query.isError ? (
+            <Card><ErrorState error={query.error} onRetry={() => query.refetch()} /></Card>
+          ) : (
+            <>
+              <SkeletonBlock className="h-40" />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <SkeletonBlock className="h-72" /><SkeletonBlock className="h-72" />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const metricRows = [
+    { label: 'Recovery Contact Rate', value: s.recovery_contact_rate, good: '>= 0.7' },
+    { label: 'Ticket Conversion Rate', value: s.ticket_conversion_rate, good: '>= 0.85' },
+    { label: 'Commitment Fulfilment Rate', value: s.commitment_fulfilment_rate, good: '>= 0.9' },
+    { label: 'Customer Confirmation Rate', value: s.customer_confirmation_rate, good: '>= 0.75' },
+  ]
 
   return (
     <div>
@@ -59,11 +84,11 @@ export function Analytics() {
             <CardBody>
               <ResponsiveContainer width="100%" height={240}>
                 <LineChart data={s.calls_trend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: 8 }} />
-                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ color: '#94a3b8', fontSize: 12 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                  <XAxis dataKey="date" tick={chart.axisTick} axisLine={false} tickLine={false} />
+                  <YAxis tick={chart.axisTick} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={chart.tooltipContent} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={chart.legend} />
                   <Line type="monotone" dataKey="missed" name="Missed" stroke="#ef4444" strokeWidth={2} dot={false} />
                   <Line type="monotone" dataKey="recovered" name="Recovered" stroke="#3b82f6" strokeWidth={2} dot={false} />
                 </LineChart>
@@ -76,10 +101,10 @@ export function Analytics() {
             <CardBody>
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart data={s.tickets_by_category} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis type="number" tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <YAxis dataKey="category" type="category" tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} width={120} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: 8 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                  <XAxis type="number" tick={chart.axisTick} axisLine={false} tickLine={false} />
+                  <YAxis dataKey="category" type="category" tick={chart.axisTickSmall} axisLine={false} tickLine={false} width={120} />
+                  <Tooltip contentStyle={chart.tooltipContent} />
                   <Bar dataKey="count" name="Tickets" fill="#3b82f6" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>

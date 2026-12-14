@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Clock, AlertTriangle, Download } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { TopBar } from '@/components/layout/TopBar'
@@ -9,31 +9,32 @@ import { Input, Select } from '@/components/ui/Input'
 import { Pagination } from '@/components/ui/Pagination'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SkeletonRows } from '@/components/ui/Skeleton'
 import { Modal } from '@/components/ui/Modal'
 import { useToast } from '@/components/ui/Toast'
-import { mockCommitments } from '@/lib/mockData'
-import { useAuth } from '@/context/AuthContext'
+import {
+  useCommitments,
+  useCompleteCommitment,
+  useEscalateCommitment,
+  useExport,
+} from '@/lib/data/hooks'
+import type { CommitmentQuery } from '@/lib/data/types'
+import { useSort, useUrlFilters } from '@/lib/listState'
+import { usePageState } from '@/lib/usePagination'
 import { formatDateTime, isOverdue, minutesUntil } from '@/lib/utils'
 import { downloadCsv, csvFilename } from '@/lib/csv'
-import { usePagination } from '@/lib/usePagination'
-import { useUrlFilters, useSort, inDateRange } from '@/lib/listState'
-import type { Commitment, CommitmentStatus } from '@/types'
 
 type SortKey = 'ticket' | 'owner' | 'type' | 'due_at' | 'status'
 
-function compare(a: Commitment, b: Commitment, key: SortKey): number {
-  switch (key) {
-    case 'ticket': return a.ticket_number.localeCompare(b.ticket_number, undefined, { numeric: true })
-    case 'owner':  return (a.owner_name ?? '').localeCompare(b.owner_name ?? '')
-    case 'type':   return a.commitment_type.localeCompare(b.commitment_type)
-    case 'status': return a.status.localeCompare(b.status)
-    case 'due_at': return new Date(a.due_at).getTime() - new Date(b.due_at).getTime()
-  }
-}
+const COMMITMENT_TYPES = ['callback', 'status_update', 'technician_visit', 'document_delivery', 'other']
+const COLUMNS = 7
 
 export function Commitments() {
   const navigate = useNavigate()
-  const { success, warning, info } = useToast()
+  const { success, warning, info, error: showError } = useToast()
+  const exporter = useExport()
+
   const filters = useUrlFilters()
   const sort = useSort<SortKey>('due_at', 'asc')
   const search = filters.get('q')
@@ -41,78 +42,76 @@ export function Commitments() {
   const typeFilter = filters.get('type', 'all')
   const from = filters.get('from')
   const to = filters.get('to')
-  const { user } = useAuth()
-  // Agents see only the commitments they own.
-  const [items, setItems] = useState<Commitment[]>(() =>
-    user?.role === 'agent'
-      ? mockCommitments.filter((c) => user.employeeId !== undefined && c.owner_user_id === user.employeeId)
-      : mockCommitments,
-  )
+
+  const filterKey = [search, statusFilter, typeFilter, from, to, sort.key, sort.dir].join('|')
+  const { page, setPage, pageSize, setPageSize } = usePageState(filterKey)
+
+  const filterParams: Omit<CommitmentQuery, 'page' | 'page_size'> = {
+    q: search || undefined,
+    status: statusFilter === 'all' ? undefined : statusFilter,
+    type: typeFilter === 'all' ? undefined : typeFilter,
+    from: from || undefined,
+    to: to || undefined,
+    sort: sort.key,
+    order: sort.dir,
+  }
+
+  const query = useCommitments({ ...filterParams, page, page_size: pageSize })
+  // Only the count is needed for the banner, so ask for one row.
+  const overdueQuery = useCommitments({ status: 'overdue', page: 1, page_size: 1 })
+  const complete = useCompleteCommitment()
+  const escalate = useEscalateCommitment()
+
+  const rows = query.data?.items ?? []
+  const total = query.data?.total ?? 0
+  const overdue = overdueQuery.data?.total ?? 0
+
   const [confirmId, setConfirmId] = useState<number | null>(null)
   const [confirmAction, setConfirmAction] = useState<'complete' | 'escalate'>('complete')
-
-  const typeOptions = useMemo(
-    () => Array.from(new Set(mockCommitments.map((c) => c.commitment_type))).sort(),
-    [],
-  )
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const rows = items.filter(
-      (c) =>
-        (!q ||
-          c.ticket_number.toLowerCase().includes(q) ||
-          c.description.toLowerCase().includes(q) ||
-          (c.owner_name ?? '').toLowerCase().includes(q)) &&
-        (statusFilter === 'all' || c.status === statusFilter) &&
-        (typeFilter === 'all' || c.commitment_type === typeFilter) &&
-        inDateRange(c.due_at, from, to),
-    )
-    const dir = sort.dir === 'asc' ? 1 : -1
-    return [...rows].sort((a, b) => compare(a, b, sort.key) * dir)
-  }, [items, search, statusFilter, typeFilter, from, to, sort.key, sort.dir])
-
-  const resetKey = [search, statusFilter, typeFilter, from, to, sort.key, sort.dir].join('|')
-  const { page, setPage, pageSize, setPageSize, totalPages, pageItems, total } = usePagination(filtered, resetKey)
-
-  function exportCsv() {
-    if (filtered.length === 0) {
-      info('Nothing to export', 'No commitments match the current filters.')
-      return
-    }
-    downloadCsv(
-      csvFilename('commitments'),
-      ['Ticket', 'Commitment', 'Owner', 'Type', 'Due', 'Status', 'Completed At'],
-      filtered.map((c) => [
-        c.ticket_number, c.description, c.owner_name ?? '', c.commitment_type,
-        c.due_at, c.status, c.completed_at ?? '',
-      ]),
-    )
-    success('Export Ready', `${filtered.length} commitment${filtered.length === 1 ? '' : 's'} exported.`)
-  }
-  const overdue = items.filter((c) => c.status === 'overdue').length
+  const confirmItem = rows.find((c) => c.id === confirmId)
+  const busy = complete.isPending || escalate.isPending
 
   function openConfirm(id: number, action: 'complete' | 'escalate') {
-    setConfirmId(id); setConfirmAction(action)
+    setConfirmId(id)
+    setConfirmAction(action)
   }
 
-  function applyAction() {
+  async function applyAction() {
     if (confirmId === null) return
-    if (confirmAction === 'complete') {
-      setItems((prev) => prev.map((c) =>
-        c.id === confirmId ? { ...c, status: 'completed' as CommitmentStatus, completed_at: new Date().toISOString() } : c
-      ))
-      success('Commitment Completed', 'Marked as done and recorded.')
-    } else {
-      setItems((prev) => prev.map((c) =>
-        c.id === confirmId ? { ...c, status: 'escalated' as CommitmentStatus } : c
-      ))
-      warning('Commitment Escalated', 'Manager has been notified.')
+    try {
+      if (confirmAction === 'complete') {
+        await complete.mutateAsync(confirmId)
+        success('Commitment Completed', 'Marked as done and recorded.')
+      } else {
+        await escalate.mutateAsync(confirmId)
+        warning('Commitment Escalated', 'A level 2 escalation was created for the support manager.')
+      }
+      setConfirmId(null)
+    } catch (e) {
+      showError('Action failed', e instanceof Error ? e.message : undefined)
     }
-    setConfirmId(null)
   }
 
-  const confirmItem = items.find((c) => c.id === confirmId)
+  async function exportCsv() {
+    try {
+      const all = await exporter.commitments(filterParams)
+      if (all.length === 0) {
+        info('Nothing to export', 'No commitments match the current filters.')
+        return
+      }
+      downloadCsv(
+        csvFilename('commitments'),
+        ['Ticket', 'Commitment', 'Owner', 'Type', 'Due', 'Status', 'Completed At'],
+        all.map((c) => [
+          c.ticket_number, c.description, c.owner_name ?? '', c.commitment_type,
+          c.due_at, c.status, c.completed_at ?? '',
+        ]),
+      )
+      success('Export Ready', `${all.length} commitment${all.length === 1 ? '' : 's'} exported.`)
+    } catch (e) {
+      showError('Export failed', e instanceof Error ? e.message : undefined)
+    }
+  }
 
   return (
     <div>
@@ -140,8 +139,9 @@ export function Commitments() {
             value={search}
             onChange={(e) => filters.set('q', e.target.value)}
           />
-          <Select value={statusFilter} onChange={(e) => filters.set('status', e.target.value)}>
+          <Select aria-label="Filter by status" value={statusFilter} onChange={(e) => filters.set('status', e.target.value)}>
             <option value="all">All statuses</option>
+            <option value="attention">Needs attention (not done)</option>
             <option value="pending">Pending</option>
             <option value="in_progress">In Progress</option>
             <option value="completed">Completed</option>
@@ -149,9 +149,9 @@ export function Commitments() {
             <option value="escalated">Escalated</option>
             <option value="cancelled">Cancelled</option>
           </Select>
-          <Select value={typeFilter} onChange={(e) => filters.set('type', e.target.value)}>
+          <Select aria-label="Filter by type" value={typeFilter} onChange={(e) => filters.set('type', e.target.value)}>
             <option value="all">All types</option>
-            {typeOptions.map((t) => (
+            {COMMITMENT_TYPES.map((t) => (
               <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>
             ))}
           </Select>
@@ -174,81 +174,82 @@ export function Commitments() {
         </div>
 
         <Card>
-          <Table>
-            <Thead>
-              <tr>
-                <SortableTh {...sort.props('ticket')}>Ticket</SortableTh>
-                <Th>Commitment</Th>
-                <SortableTh {...sort.props('owner')}>Owner</SortableTh>
-                <SortableTh {...sort.props('type')}>Type</SortableTh>
-                <SortableTh {...sort.props('due_at')}>Due</SortableTh>
-                <SortableTh {...sort.props('status')}>Status</SortableTh>
-                <Th>Actions</Th>
-              </tr>
-            </Thead>
-            <Tbody>
-              {pageItems.map((c) => {
-                const mins = minutesUntil(c.due_at)
-                const approaching = mins > 0 && mins <= 30
-                return (
-                  <Tr key={c.id}>
-                    <Td>
-                      <button
-                        onClick={() => navigate(`/tickets/${c.ticket_id}`)}
-                        className="font-mono text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                      >
-                        {c.ticket_number}
-                      </button>
-                    </Td>
-                    <Td><p className="text-slate-200 max-w-64 text-sm">{c.description}</p></Td>
-                    <Td><p className="text-slate-300">{c.owner_name ?? '—'}</p></Td>
-                    <Td>
-                      <span className="text-xs text-slate-400 capitalize">{c.commitment_type.replace(/_/g, ' ')}</span>
-                    </Td>
-                    <Td>
-                      <div>
-                        <p className={`text-xs font-medium ${isOverdue(c.due_at) ? 'text-red-400' : approaching ? 'text-amber-400' : 'text-slate-300'}`}>
-                          {formatDateTime(c.due_at)}
-                        </p>
-                        {isOverdue(c.due_at) && c.status !== 'completed' && c.status !== 'cancelled' && (
-                          <p className="text-xs text-red-500 flex items-center gap-0.5">
-                            <Clock className="h-3 w-3" />{Math.abs(mins)} min overdue
-                          </p>
-                        )}
-                        {approaching && <p className="text-xs text-amber-500">Due in {mins} min</p>}
-                      </div>
-                    </Td>
-                    <Td><CommitmentStatusBadge status={c.status} /></Td>
-                    <Td>
-                      <div className="flex gap-2">
-                        {(c.status === 'pending' || c.status === 'in_progress' || c.status === 'overdue') && (
-                          <Button requires="commitment.update" size="sm" variant="secondary" onClick={() => openConfirm(c.id, 'complete')}>
-                            Complete
-                          </Button>
-                        )}
-                        {c.status === 'overdue' && (
-                          <Button requires="commitment.update" size="sm" variant="danger" onClick={() => openConfirm(c.id, 'escalate')}>
-                            Escalate
-                          </Button>
-                        )}
-                      </div>
-                    </Td>
-                  </Tr>
-                )
-              })}
-            </Tbody>
-          </Table>
-          {total === 0 && (
-            <EmptyState icon={Clock} title="No commitments match" description="Try changing or clearing the filters." />
+          {query.isError ? (
+            <ErrorState error={query.error} onRetry={() => query.refetch()} />
+          ) : (
+            <>
+              <Table>
+                <Thead>
+                  <tr>
+                    <SortableTh {...sort.props('ticket')}>Ticket</SortableTh>
+                    <Th>Commitment</Th>
+                    <SortableTh {...sort.props('owner')}>Owner</SortableTh>
+                    <SortableTh {...sort.props('type')}>Type</SortableTh>
+                    <SortableTh {...sort.props('due_at')}>Due</SortableTh>
+                    <SortableTh {...sort.props('status')}>Status</SortableTh>
+                    <Th>Actions</Th>
+                  </tr>
+                </Thead>
+                <Tbody>
+                  {query.isLoading && <SkeletonRows columns={COLUMNS} />}
+                  {rows.map((c) => {
+                    const mins = minutesUntil(c.due_at)
+                    const approaching = mins > 0 && mins <= 30
+                    return (
+                      <Tr key={c.id}>
+                        <Td>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/tickets/${c.ticket_id}`)}
+                            className="font-mono text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          >
+                            {c.ticket_number}
+                          </button>
+                        </Td>
+                        <Td><p className="text-slate-200 max-w-64 text-sm">{c.description}</p></Td>
+                        <Td><p className="text-slate-300">{c.owner_name ?? '—'}</p></Td>
+                        <Td>
+                          <span className="text-xs text-slate-400 capitalize">{c.commitment_type.replace(/_/g, ' ')}</span>
+                        </Td>
+                        <Td>
+                          <div>
+                            <p className={`text-xs font-medium ${isOverdue(c.due_at) ? 'text-red-400' : approaching ? 'text-amber-400' : 'text-slate-300'}`}>
+                              {formatDateTime(c.due_at)}
+                            </p>
+                            {isOverdue(c.due_at) && c.status !== 'completed' && c.status !== 'cancelled' && (
+                              <p className="text-xs text-red-500 flex items-center gap-0.5">
+                                <Clock className="h-3 w-3" />{Math.abs(mins)} min overdue
+                              </p>
+                            )}
+                            {approaching && <p className="text-xs text-amber-500">Due in {mins} min</p>}
+                          </div>
+                        </Td>
+                        <Td><CommitmentStatusBadge status={c.status} /></Td>
+                        <Td>
+                          <div className="flex gap-2">
+                            {(c.status === 'pending' || c.status === 'in_progress' || c.status === 'overdue') && (
+                              <Button requires="commitment.update" size="sm" variant="secondary" onClick={() => openConfirm(c.id, 'complete')}>
+                                Complete
+                              </Button>
+                            )}
+                            {c.status === 'overdue' && (
+                              <Button requires="commitment.update" size="sm" variant="danger" onClick={() => openConfirm(c.id, 'escalate')}>
+                                Escalate
+                              </Button>
+                            )}
+                          </div>
+                        </Td>
+                      </Tr>
+                    )
+                  })}
+                </Tbody>
+              </Table>
+              {!query.isLoading && total === 0 && (
+                <EmptyState icon={Clock} title="No commitments match" description="Try changing or clearing the filters." />
+              )}
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </>
           )}
-          <Pagination
-            page={page}
-            pageSize={pageSize}
-            total={total}
-            totalPages={totalPages}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
-          />
         </Card>
       </div>
 
@@ -265,12 +266,12 @@ export function Commitments() {
           )}
           {confirmAction === 'escalate' && (
             <p className="text-xs text-amber-400 bg-amber-950/40 border border-amber-800/40 rounded-lg px-3 py-2">
-              Manager Rajan Iyer will be notified of this overdue commitment.
+              The support manager will be notified of this overdue commitment.
             </p>
           )}
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setConfirmId(null)}>Cancel</Button>
-            <Button variant={confirmAction === 'escalate' ? 'danger' : 'primary'} onClick={applyAction}>
+            <Button variant="ghost" onClick={() => setConfirmId(null)} disabled={busy}>Cancel</Button>
+            <Button variant={confirmAction === 'escalate' ? 'danger' : 'primary'} onClick={applyAction} loading={busy}>
               {confirmAction === 'complete' ? 'Mark Complete' : 'Escalate'}
             </Button>
           </div>

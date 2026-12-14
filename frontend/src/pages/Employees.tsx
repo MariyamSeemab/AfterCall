@@ -1,19 +1,23 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Users, Plus, Download } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { TopBar } from '@/components/layout/TopBar'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SkeletonBlock } from '@/components/ui/Skeleton'
 import { Modal } from '@/components/ui/Modal'
 import { Input, Select } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
-import { mockEmployees, mockTickets } from '@/lib/mockData'
+import { useCreateEmployee, useEmployees, useExport, useSetEmployeeActive } from '@/lib/data/hooks'
+import type { EmployeeQuery } from '@/lib/data/types'
 import { downloadCsv, csvFilename } from '@/lib/csv'
 import { useUrlFilters } from '@/lib/listState'
 import { useAuth } from '@/context/AuthContext'
 import { canAccess } from '@/lib/permissions'
-import type { User, UserRole } from '@/types'
+import type { EmployeeRow } from '@/lib/data/types'
+import type { UserRole } from '@/types'
 
 const roleColor: Record<string, string> = {
   admin:    'bg-purple-900/50 text-purple-400 border border-purple-700/40',
@@ -23,74 +27,71 @@ const roleColor: Record<string, string> = {
 
 export function Employees() {
   const navigate = useNavigate()
-  const { success, info } = useToast()
-  const [employees, setEmployees] = useState<User[]>(mockEmployees)
+  const { success, info, error: showError } = useToast()
   const { user: authUser } = useAuth()
+  const exporter = useExport()
   const filters = useUrlFilters()
   const search = filters.get('q')
   const roleFilter = filters.get('role', 'all')
   const activeFilter = filters.get('active', 'all')
 
-  function openTicketCount(empId: number) {
-    return mockTickets.filter(
-      (t) => t.assigned_to?.id === empId && !['closed', 'customer_confirmed'].includes(t.status),
-    ).length
+  const params: EmployeeQuery = {
+    q: search || undefined,
+    role: roleFilter === 'all' ? undefined : roleFilter,
+    active: activeFilter === 'all' ? undefined : activeFilter,
   }
+  const query = useEmployees(params)
+  const create = useCreateEmployee()
+  const setActive = useSetEmployeeActive()
+  const employees: EmployeeRow[] = query.data?.items ?? []
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return employees.filter(
-      (e) =>
-        (!q ||
-          e.name.toLowerCase().includes(q) ||
-          e.email.toLowerCase().includes(q) ||
-          e.skills.some((s) => s.toLowerCase().includes(q))) &&
-        (roleFilter === 'all' || e.role === roleFilter) &&
-        (activeFilter === 'all' || (activeFilter === 'active' ? e.active : !e.active)),
-    )
-  }, [employees, search, roleFilter, activeFilter])
-
-  function exportCsv() {
-    if (filtered.length === 0) {
-      info('Nothing to export', 'No employees match the current filters.')
-      return
-    }
-    downloadCsv(
-      csvFilename('employees'),
-      ['Name', 'Email', 'Role', 'Status', 'Skills', 'Open Tickets'],
-      filtered.map((e) => [
-        e.name, e.email, e.role, e.active ? 'Active' : 'Inactive',
-        e.skills.join('; '), openTicketCount(e.id),
-      ]),
-    )
-    success('Export Ready', `${filtered.length} employee${filtered.length === 1 ? '' : 's'} exported.`)
-  }
   const [addOpen, setAddOpen] = useState(false)
-  const [editEmp, setEditEmp] = useState<User | null>(null)
-
-  // Add form state
-  const [newName,  setNewName]  = useState('')
+  const [newName, setNewName] = useState('')
   const [newEmail, setNewEmail] = useState('')
-  const [newRole,  setNewRole]  = useState<UserRole>('employee')
+  const [newRole, setNewRole] = useState<UserRole>('employee')
   const [newSkills, setNewSkills] = useState('')
 
-  function handleAdd() {
-    if (!newName.trim() || !newEmail.trim()) return
-    const emp: User = {
-      id: Date.now(), business_id: 1,
-      name: newName.trim(), email: newEmail.trim(),
-      role: newRole, active: true,
-      skills: newSkills.split(',').map((s) => s.trim()).filter(Boolean),
+  async function exportCsv() {
+    try {
+      const all = await exporter.employees(params)
+      if (all.length === 0) {
+        info('Nothing to export', 'No employees match the current filters.')
+        return
+      }
+      downloadCsv(
+        csvFilename('employees'),
+        ['Name', 'Email', 'Role', 'Status', 'Skills', 'Open Tickets'],
+        all.map((e) => [e.name, e.email, e.role, e.active ? 'Active' : 'Inactive', e.skills.join('; '), e.open_tickets]),
+      )
+      success('Export Ready', `${all.length} employee${all.length === 1 ? '' : 's'} exported.`)
+    } catch (e) {
+      showError('Export failed', e instanceof Error ? e.message : undefined)
     }
-    setEmployees((prev) => [...prev, emp])
-    setAddOpen(false); setNewName(''); setNewEmail(''); setNewSkills(''); setNewRole('employee')
-    success('Employee Added', `${emp.name} has been added to the team.`)
   }
 
-  function toggleActive(id: number) {
-    setEmployees((prev) => prev.map((e) => e.id === id ? { ...e, active: !e.active } : e))
-    const emp = employees.find((e) => e.id === id)
-    info(emp?.active ? 'Employee Deactivated' : 'Employee Activated', emp?.name)
+  async function handleAdd() {
+    try {
+      const created = await create.mutateAsync({
+        name: newName,
+        email: newEmail,
+        role: newRole,
+        skills: newSkills.split(',').map((s) => s.trim()).filter(Boolean),
+      })
+      setAddOpen(false)
+      setNewName(''); setNewEmail(''); setNewSkills(''); setNewRole('employee')
+      success('Employee Added', `${created.name} has been added to the team.`)
+    } catch (e) {
+      showError('Could not add employee', e instanceof Error ? e.message : undefined)
+    }
+  }
+
+  async function toggleActive(emp: EmployeeRow) {
+    try {
+      await setActive.mutateAsync({ id: emp.id, active: !emp.active })
+      info(emp.active ? 'Employee Deactivated' : 'Employee Activated', emp.name)
+    } catch (e) {
+      showError('Action failed', e instanceof Error ? e.message : undefined)
+    }
   }
 
   return (
@@ -105,13 +106,13 @@ export function Employees() {
             value={search}
             onChange={(e) => filters.set('q', e.target.value)}
           />
-          <Select value={roleFilter} onChange={(e) => filters.set('role', e.target.value)}>
+          <Select aria-label="Filter by role" value={roleFilter} onChange={(e) => filters.set('role', e.target.value)}>
             <option value="all">All roles</option>
             <option value="admin">Admin</option>
             <option value="manager">Manager</option>
             <option value="employee">Employee</option>
           </Select>
-          <Select value={activeFilter} onChange={(e) => filters.set('active', e.target.value)}>
+          <Select aria-label="Filter by activity" value={activeFilter} onChange={(e) => filters.set('active', e.target.value)}>
             <option value="all">Active and inactive</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
@@ -120,7 +121,7 @@ export function Employees() {
 
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span>{filtered.length} employee{filtered.length === 1 ? '' : 's'}</span>
+            <span>{employees.length} employee{employees.length === 1 ? '' : 's'}</span>
             {filters.hasAny && (
               <button type="button" onClick={filters.clear} className="text-blue-400 hover:underline">
                 Clear all filters
@@ -131,73 +132,78 @@ export function Employees() {
             <Button size="sm" variant="outline" onClick={exportCsv}>
               <Download className="h-3.5 w-3.5" /> Export CSV
             </Button>
-            <Button requiresEdit size="sm" variant="primary" onClick={() => setAddOpen(true)}>
+            <Button requires="employee.manage" size="sm" variant="primary" onClick={() => setAddOpen(true)}>
               <Plus className="h-4 w-4" /> Add Employee
             </Button>
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {query.isError ? (
+          <Card><ErrorState error={query.error} onRetry={() => query.refetch()} /></Card>
+        ) : query.isLoading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <SkeletonBlock className="h-40" /><SkeletonBlock className="h-40" /><SkeletonBlock className="h-40" />
+          </div>
+        ) : employees.length === 0 ? (
           <EmptyState
             icon={Users}
-            title={employees.length === 0 ? 'No employees configured' : 'No employees match'}
-            description={employees.length === 0 ? undefined : 'Try changing or clearing the filters.'}
+            title={filters.hasAny ? 'No employees match' : 'No employees configured'}
+            description={filters.hasAny ? 'Try changing or clearing the filters.' : undefined}
           />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filtered.map((emp) => {
-              const assigned = openTicketCount(emp.id)
-
-              return (
-                <Card key={emp.id} className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200 text-lg shrink-0">
-                        {emp.name[0]}
-                      </div>
-                      <div>
-                        <p className="font-semibold text-slate-100">{emp.name}</p>
-                        <p className="text-xs text-slate-500">{emp.email}</p>
-                      </div>
+            {employees.map((emp) => (
+              <Card key={emp.id} className="p-5">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200 text-lg shrink-0">
+                      {emp.name[0]}
                     </div>
-                    <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium capitalize ${roleColor[emp.role]}`}>
-                      {emp.role}
-                    </span>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-2">
-                    <span className={`h-2 w-2 rounded-full ${emp.active ? 'bg-emerald-400' : 'bg-slate-600'}`} />
-                    <span className="text-xs text-slate-400">{emp.active ? 'Active' : 'Inactive'}</span>
-                    <span className="ml-auto text-xs text-slate-400">{assigned} open ticket{assigned !== 1 ? 's' : ''}</span>
-                  </div>
-
-                  {emp.skills.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1">
-                      {emp.skills.map((s) => (
-                        <span key={s} className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">{s}</span>
-                      ))}
+                    <div>
+                      <p className="font-semibold text-slate-100">{emp.name}</p>
+                      <p className="text-xs text-slate-500">{emp.email}</p>
                     </div>
-                  )}
+                  </div>
+                  <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium capitalize ${roleColor[emp.role]}`}>
+                    {emp.role}
+                  </span>
+                </div>
 
-                  <div className="mt-4 flex gap-2">
-                    {canAccess(authUser?.role, '/tickets') && (
-                      <Button
-                        size="sm" variant="outline" className="flex-1"
-                        onClick={() => navigate(`/tickets?assignee=${emp.id}`)}
-                      >
-                        View Tickets
-                      </Button>
-                    )}
+                <div className="mt-4 flex items-center gap-2">
+                  <span className={`h-2 w-2 rounded-full ${emp.active ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                  <span className="text-xs text-slate-400">{emp.active ? 'Active' : 'Inactive'}</span>
+                  <span className="ml-auto text-xs text-slate-400">
+                    {emp.open_tickets} open ticket{emp.open_tickets !== 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                {emp.skills.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1">
+                    {emp.skills.map((s) => (
+                      <span key={s} className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">{s}</span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-4 flex gap-2">
+                  {canAccess(authUser?.role, '/tickets') && (
                     <Button
-                      requiresEdit size="sm" variant="ghost"
-                      onClick={() => toggleActive(emp.id)}
+                      size="sm" variant="outline" className="flex-1"
+                      onClick={() => navigate(`/tickets?assignee=${emp.id}`)}
                     >
-                      {emp.active ? 'Deactivate' : 'Activate'}
+                      View Tickets
                     </Button>
-                  </div>
-                </Card>
-              )
-            })}
+                  )}
+                  <Button
+                    requires="employee.manage" size="sm" variant="ghost"
+                    onClick={() => toggleActive(emp)}
+                    disabled={setActive.isPending}
+                  >
+                    {emp.active ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </div>
+              </Card>
+            ))}
           </div>
         )}
       </div>
@@ -219,8 +225,13 @@ export function Employees() {
             onChange={(e) => setNewSkills(e.target.value)}
           />
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!newName.trim() || !newEmail.trim()} onClick={handleAdd}>
+            <Button variant="ghost" onClick={() => setAddOpen(false)} disabled={create.isPending}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!newName.trim() || !newEmail.trim()}
+              onClick={handleAdd}
+              loading={create.isPending}
+            >
               Add Employee
             </Button>
           </div>

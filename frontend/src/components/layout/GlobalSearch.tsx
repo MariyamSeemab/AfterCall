@@ -1,19 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, Ticket, UserCircle, Clock, Users } from 'lucide-react'
-import { mockTickets, mockCustomers, mockCommitments, mockEmployees } from '@/lib/mockData'
-import { useAuth } from '@/context/AuthContext'
-import { canAccess, canViewTicket } from '@/lib/permissions'
-import { maskPhone } from '@/lib/utils'
+import { useGlobalSearch } from '@/lib/data/hooks'
+import type { SearchResult } from '@/lib/data/types'
 import { cn } from '@/lib/utils'
-
-type Result = {
-  key: string
-  group: 'Tickets' | 'Customers' | 'Commitments' | 'Employees'
-  title: string
-  subtitle: string
-  to: string
-}
 
 const GROUP_ICON = {
   Tickets: Ticket,
@@ -22,97 +12,38 @@ const GROUP_ICON = {
   Employees: Users,
 }
 
-const MAX_PER_GROUP = 5
 const MIN_CHARS = 2
+const DEBOUNCE_MS = 250
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return debounced
+}
 
 export function GlobalSearch() {
   const navigate = useNavigate()
-  const { user } = useAuth()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
+  // On phones the search box is hidden behind an icon and opens as a bar across the top of the screen.
+  const [mobileOpen, setMobileOpen] = useState(false)
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  const results = useMemo<Result[]>(() => {
-    const q = query.trim().toLowerCase()
-    if (q.length < MIN_CHARS) return []
-    const digits = q.replace(/\D/g, '')
-
-    const role = user?.role
-    const tickets: Result[] = (canAccess(role, '/tickets') ? mockTickets.filter((t) => canViewTicket(user, t)) : [])
-      .filter(
-        (t) =>
-          t.ticket_number.toLowerCase().includes(q) ||
-          t.summary.toLowerCase().includes(q) ||
-          t.customer_name.toLowerCase().includes(q),
-      )
-      .slice(0, MAX_PER_GROUP)
-      .map((t) => ({
-        key: `t-${t.id}`,
-        group: 'Tickets',
-        title: `${t.ticket_number} · ${t.customer_name}`,
-        subtitle: t.summary,
-        to: `/tickets/${t.id}`,
-      }))
-
-    const customers: Result[] = (canAccess(role, '/customers') ? mockCustomers : [])
-      .filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          (digits.length >= MIN_CHARS && c.phone_e164.replace(/\D/g, '').includes(digits)),
-      )
-      .slice(0, MAX_PER_GROUP)
-      .map((c) => ({
-        key: `c-${c.id}`,
-        group: 'Customers',
-        title: c.name,
-        subtitle: maskPhone(c.phone_e164),
-        to: `/customers?q=${encodeURIComponent(c.name)}`,
-      }))
-
-    const commitments: Result[] = (canAccess(role, '/commitments') ? mockCommitments : [])
-      .filter((c) => role !== 'agent' || (user?.employeeId !== undefined && c.owner_user_id === user.employeeId))
-      .filter(
-        (c) =>
-          c.description.toLowerCase().includes(q) ||
-          (c.owner_name ?? '').toLowerCase().includes(q),
-      )
-      .slice(0, MAX_PER_GROUP)
-      .map((c) => ({
-        key: `m-${c.id}`,
-        group: 'Commitments',
-        title: c.description,
-        subtitle: `${c.ticket_number} · ${c.owner_name ?? 'Unassigned'}`,
-        to: `/tickets/${c.ticket_id}`,
-      }))
-
-    // Employees are restricted by role, so only search them for roles that can open the page.
-    const employees: Result[] = canAccess(user?.role, '/employees')
-      ? mockEmployees
-          .filter(
-            (e) =>
-              e.name.toLowerCase().includes(q) ||
-              e.email.toLowerCase().includes(q) ||
-              e.skills.some((s) => s.toLowerCase().includes(q)),
-          )
-          .slice(0, MAX_PER_GROUP)
-          .map((e) => ({
-            key: `e-${e.id}`,
-            group: 'Employees',
-            title: e.name,
-            subtitle: e.email,
-            to: `/employees?q=${encodeURIComponent(e.name)}`,
-          }))
-      : []
-
-    return [...tickets, ...customers, ...commitments, ...employees]
-  }, [query, user])
+  const debounced = useDebounced(query.trim(), DEBOUNCE_MS)
+  const search = useGlobalSearch(debounced)
+  // What is on screen only counts as current once the debounced text has caught up with the input.
+  const settled = debounced === query.trim()
+  const results: SearchResult[] = search.data?.items ?? []
 
   // Keep the highlighted row inside the list when results change.
   useEffect(() => {
     setActive(0)
-  }, [query])
+  }, [debounced])
 
   // Ctrl/Cmd+K or "/" focuses the box.
   useEffect(() => {
@@ -136,14 +67,18 @@ export function GlobalSearch() {
   // Close when clicking elsewhere.
   useEffect(() => {
     function onDown(e: MouseEvent) {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false)
+        setMobileOpen(false)
+      }
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [])
 
-  function go(r: Result) {
+  function go(r: SearchResult) {
     setOpen(false)
+    setMobileOpen(false)
     setQuery('')
     inputRef.current?.blur()
     navigate(r.to)
@@ -152,6 +87,7 @@ export function GlobalSearch() {
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Escape') {
       setOpen(false)
+      setMobileOpen(false)
       inputRef.current?.blur()
     } else if (e.key === 'ArrowDown' && results.length) {
       e.preventDefault()
@@ -166,9 +102,24 @@ export function GlobalSearch() {
   }
 
   const showPanel = open && query.trim().length >= MIN_CHARS
+  const searching = !settled || search.isFetching
 
   return (
-    <div ref={boxRef} className="relative hidden md:block w-64 lg:w-80">
+    <>
+    {!mobileOpen && (
+      <button
+        type="button"
+        onClick={() => { setMobileOpen(true); setOpen(true); setTimeout(() => inputRef.current?.focus(), 0) }}
+        aria-label="Search"
+        className="md:hidden p-2 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
+      >
+        <Search className="h-4 w-4" />
+      </button>
+    )}
+    <div
+      ref={boxRef}
+      className={mobileOpen ? 'fixed inset-x-3 top-3 z-50' : 'relative hidden md:block w-64 lg:w-80'}
+    >
       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
       <input
         ref={inputRef}
@@ -195,7 +146,9 @@ export function GlobalSearch() {
           className="absolute right-0 left-0 top-full mt-2 z-50 max-h-96 overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50"
         >
           {results.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-slate-500">No results for "{query.trim()}"</p>
+            <p className="px-4 py-6 text-center text-sm text-slate-500">
+              {searching ? 'Searching…' : search.isError ? 'Search failed. Try again.' : `No results for "${query.trim()}"`}
+            </p>
           ) : (
             results.map((r, i) => {
               const Icon = GROUP_ICON[r.group]
@@ -231,5 +184,6 @@ export function GlobalSearch() {
         </div>
       )}
     </div>
+    </>
   )
 }

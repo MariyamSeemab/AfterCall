@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { PAGE_SIZES } from '@/lib/usePagination'
 
@@ -5,12 +6,18 @@ type PaginationProps = {
   page: number
   pageSize: number
   total: number
-  totalPages: number
   onPageChange: (page: number) => void
   onPageSizeChange: (size: number) => void
 }
 
-export function Pagination({ page, pageSize, total, totalPages, onPageChange, onPageSizeChange }: PaginationProps) {
+export function Pagination({ page, pageSize, total, onPageChange, onPageSizeChange }: PaginationProps) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  // If rows disappear (for example after an action) and the current page no longer exists, go to the last page.
+  useEffect(() => {
+    if (total > 0 && page > totalPages) onPageChange(totalPages)
+  }, [page, total, totalPages, onPageChange])
+
   if (total === 0) return null
 
   const from = (page - 1) * pageSize + 1

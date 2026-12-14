@@ -8,56 +8,39 @@ import { TopBar } from '@/components/layout/TopBar'
 import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card'
 import { TicketStatusBadge, PriorityBadge, CommitmentStatusBadge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { AiBadge } from '@/components/ui/AiBadge'
+import { CallsPanel } from '@/components/CallsPanel'
 import { Modal } from '@/components/ui/Modal'
 import { Select, Input } from '@/components/ui/Input'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
-import { useAuth } from '@/context/AuthContext'
-import { canViewTicket } from '@/lib/permissions'
-import { mockTickets, mockCommitments, mockAuditLog, mockEmployees } from '@/lib/mockData'
+import {
+  ApiError,
+  useAssignableEmployees,
+  useChangeTicketStatus,
+  useCreateCommitment,
+  useCompleteCommitment,
+  useLogTicketActivity,
+  useReassignTicket,
+  useTicketDetail,
+} from '@/lib/data/hooks'
+import { STATUS_LABEL, STATUS_TRANSITIONS } from '@/lib/ticketStatus'
 import { formatDateTime, formatTimeAgo, maskPhone } from '@/lib/utils'
-import type { TicketStatus, Commitment, CommitmentType } from '@/types'
-
-const STATUS_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
-  new:                                        ['assigned', 'cancelled' as TicketStatus],
-  assigned:                                   ['in_progress', 'reassignment_required' as TicketStatus],
-  in_progress:                                ['waiting_for_customer', 'resolved_pending_customer_confirmation', 'escalated'],
-  waiting_for_customer:                       ['in_progress', 'escalated'],
-  escalated:                                  ['in_progress', 'resolved_pending_customer_confirmation'],
-  // 'customer_confirmed' is deliberately absent: only the customer's explicit reply can set it,
-  // recorded by the backend with a timestamp and message reference. Employees cannot do it by hand.
-  resolved_pending_customer_confirmation:     ['reopened'],
-  customer_confirmed:                         ['closed'],
-  reopened:                                   ['in_progress', 'escalated'],
-  closed:                                     [],
-  closed_unconfirmed:                         ['reopened'],
-}
-
-const STATUS_LABEL: Record<string, string> = {
-  assigned: 'Assigned', in_progress: 'In Progress', waiting_for_customer: 'Waiting for Customer',
-  escalated: 'Escalated', resolved_pending_customer_confirmation: 'Mark Resolved (Pending Confirmation)',
-  customer_confirmed: 'Customer Confirmed', reopened: 'Reopen', closed: 'Close',
-  cancelled: 'Cancel', reassignment_required: 'Flag for Reassignment',
-}
+import type { CommitmentType, TicketStatus } from '@/types'
 
 export function TicketDetail() {
   const { id } = useParams<{ id: string }>()
+  const ticketId = Number(id)
   const navigate = useNavigate()
-  const { success, warning, info } = useToast()
+  const { success, warning, info, error: showError } = useToast()
 
-  const { user } = useAuth()
-  const foundTicket = mockTickets.find((t) => t.id === Number(id))
-  // An agent opening someone else's ticket gets the same "not found" view as a missing ticket.
-  const baseTicket = foundTicket && canViewTicket(user, foundTicket) ? foundTicket : undefined
-
-  // Local mutable state for demo
-  const [status, setStatus]           = useState<TicketStatus>(baseTicket?.status ?? 'new')
-  const [assigneeId, setAssigneeId]   = useState<number | null>(baseTicket?.assigned_to?.id ?? null)
-  const [commitments, setCommitments] = useState<Commitment[]>(
-    mockCommitments.filter((c) => c.ticket_id === Number(id))
-  )
-  const [activity, setActivity]       = useState(
-    mockAuditLog.filter((a) => a.entity_id === Number(id) && a.entity_type === 'ticket')
-  )
+  const detail = useTicketDetail(ticketId)
+  const changeStatus = useChangeTicketStatus()
+  const reassign = useReassignTicket()
+  const addCommitmentMutation = useCreateCommitment()
+  const completeCommitmentMutation = useCompleteCommitment()
+  const logActivity = useLogTicketActivity()
 
   // Modal state
   const [statusModalOpen,     setStatusModalOpen]     = useState(false)
@@ -73,88 +56,111 @@ export function TicketDetail() {
   const [newCommitOwner, setNewCommitOwner] = useState('')
   const [newCommitDue,  setNewCommitDue]  = useState('')
 
-  if (!baseTicket) {
+  // Only needed while a dialog that lists people is open.
+  const assignable = useAssignableEmployees(reassignModalOpen || commitmentModalOpen)
+  const people = assignable.data?.items ?? []
+
+  if (detail.isLoading) {
     return (
-      <div className="p-6">
-        <p className="text-slate-400">Ticket not found.</p>
-        <Button variant="ghost" onClick={() => navigate('/tickets')} className="mt-3">
-          <ArrowLeft className="h-4 w-4" /> Back to tickets
-        </Button>
+      <div>
+        <TopBar title="Ticket" subtitle="Loading…" />
+        <div className="p-6 space-y-4">
+          <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-32 w-full rounded-xl" />
+        </div>
       </div>
     )
   }
 
-  // After the guard baseTicket is definitely defined; alias for use inside callbacks
-  const definedTicket = baseTicket
-  const ticket = { ...baseTicket, status }
-  const assignee = mockEmployees.find((e) => e.id === assigneeId) ?? baseTicket.assigned_to
-
-  function addActivity(action: string, actorName = 'Manager') {
-    setActivity((prev) => [
-      ...prev,
-      {
-        id: Date.now(), business_id: 1,
-        actor_type: 'user', actor_id: 4, actor_name: actorName,
-        action, entity_type: 'ticket', entity_id: definedTicket.id,
-        metadata: {}, created_at: new Date().toISOString(),
-      },
-    ])
+  if (detail.isError) {
+    const notFound = detail.error instanceof ApiError && (detail.error.status === 404 || detail.error.status === 403)
+    return (
+      <div>
+        <TopBar title="Ticket" />
+        <div className="p-6">
+          {notFound ? (
+            <p className="text-slate-400">Ticket not found.</p>
+          ) : (
+            <ErrorState error={detail.error} onRetry={() => detail.refetch()} />
+          )}
+          <Button variant="ghost" onClick={() => navigate('/tickets')} className="mt-3">
+            <ArrowLeft className="h-4 w-4" /> Back to tickets
+          </Button>
+        </div>
+      </div>
+    )
   }
 
-  function applyStatus() {
+  const { ticket, commitments, activity, calls } = detail.data!
+  const status = ticket.status
+  const assignee = ticket.assigned_to
+  const transitions = STATUS_TRANSITIONS[status] ?? []
+
+  async function applyStatus() {
     if (!pendingStatus) return
-    setStatus(pendingStatus)
-    addActivity(`status_changed_to_${pendingStatus}`)
-    setStatusModalOpen(false)
-    if (pendingStatus === 'resolved_pending_customer_confirmation') {
-      success('Marked as Resolved', 'SMS confirmation request will be sent to the customer.')
-    } else if (pendingStatus === 'escalated') {
-      warning('Ticket Escalated', 'Supervisor has been notified.')
-    } else {
-      info('Status Updated', `Ticket moved to "${STATUS_LABEL[pendingStatus] ?? pendingStatus}".`)
+    try {
+      await changeStatus.mutateAsync({ id: ticket.id, to: pendingStatus })
+      setStatusModalOpen(false)
+      if (pendingStatus === 'resolved_pending_customer_confirmation') {
+        success('Marked as Resolved', 'A confirmation request will be sent to the customer.')
+      } else if (pendingStatus === 'escalated') {
+        warning('Ticket Escalated', 'The support manager has been notified.')
+      } else {
+        info('Status Updated', `Ticket moved to "${STATUS_LABEL[pendingStatus] ?? pendingStatus}".`)
+      }
+    } catch (e) {
+      showError('Could not update status', e instanceof Error ? e.message : undefined)
     }
   }
 
-  function applyReassign() {
+  async function applyReassign() {
     const empId = Number(pendingAssignee)
     if (!empId) return
-    setAssigneeId(empId)
-    const emp = mockEmployees.find((e) => e.id === empId)
-    addActivity(`ticket_reassigned_to_${emp?.name ?? empId}`)
-    setReassignModalOpen(false)
-    success('Ticket Reassigned', `Assigned to ${emp?.name}.`)
-  }
-
-  function completeCommitment(cid: number) {
-    setCommitments((prev) =>
-      prev.map((c) => c.id === cid ? { ...c, status: 'completed', completed_at: new Date().toISOString() } : c)
-    )
-    addActivity('commitment_completed')
-    success('Commitment Completed', 'Marked as done and recorded in audit log.')
-  }
-
-  function addCommitment() {
-    if (!newCommitDesc.trim() || !newCommitDue) return
-    const ownerId = Number(newCommitOwner) || null
-    const owner = ownerId ? mockEmployees.find((e) => e.id === ownerId) : null
-    const newC: Commitment = {
-      id: Date.now(), business_id: 1, ticket_id: definedTicket.id,
-      ticket_number: definedTicket.ticket_number,
-      owner_user_id: ownerId, owner_name: owner?.name ?? null,
-      commitment_type: newCommitType,
-      description: newCommitDesc,
-      promised_at: new Date().toISOString(),
-      due_at: new Date(newCommitDue).toISOString(),
-      status: 'pending', completed_at: null, completion_note: null,
+    try {
+      const updated = await reassign.mutateAsync({ id: ticket.id, employeeId: empId })
+      setReassignModalOpen(false)
+      success('Ticket Reassigned', `Assigned to ${updated.assigned_to?.name}.`)
+    } catch (e) {
+      showError('Could not reassign', e instanceof Error ? e.message : undefined)
     }
-    setCommitments((prev) => [...prev, newC])
-    addActivity('commitment_created')
-    setCommitmentModalOpen(false)
-    setNewCommitDesc(''); setNewCommitDue(''); setNewCommitOwner('')
-    success('Commitment Added', `Due ${new Date(newCommitDue).toLocaleString()}`)
   }
 
-  const transitions = STATUS_TRANSITIONS[status] ?? []
+  async function completeCommitment(cid: number) {
+    try {
+      await completeCommitmentMutation.mutateAsync(cid)
+      success('Commitment Completed', 'Marked as done and recorded in audit log.')
+    } catch (e) {
+      showError('Could not complete commitment', e instanceof Error ? e.message : undefined)
+    }
+  }
+
+  async function addCommitment() {
+    if (!newCommitDesc.trim() || !newCommitDue) return
+    try {
+      await addCommitmentMutation.mutateAsync({
+        ticket_id: ticket.id,
+        commitment_type: newCommitType,
+        description: newCommitDesc,
+        owner_user_id: Number(newCommitOwner) || null,
+        due_at: new Date(newCommitDue).toISOString(),
+      })
+      setCommitmentModalOpen(false)
+      success('Commitment Added', `Due ${new Date(newCommitDue).toLocaleString()}`)
+      setNewCommitDesc(''); setNewCommitDue(''); setNewCommitOwner('')
+    } catch (e) {
+      showError('Could not add commitment', e instanceof Error ? e.message : undefined)
+    }
+  }
+
+  async function record(action: 'manual_call_initiated' | 'confirmation_request_resent', title: string, message: string) {
+    try {
+      await logActivity.mutateAsync({ id: ticket.id, action })
+      info(title, message)
+    } catch (e) {
+      showError('Action failed', e instanceof Error ? e.message : undefined)
+    }
+  }
 
   return (
     <div>
@@ -177,9 +183,10 @@ export function TicketDetail() {
                   <span className="font-mono text-blue-400 text-lg font-bold">{ticket.ticket_number}</span>
                   <TicketStatusBadge status={status} />
                   <PriorityBadge priority={ticket.priority} />
+                  {ticket.source === 'ai_agent' && <AiBadge label="Created by AI agent" title="This ticket was created by the AI voice agent during a call" />}
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <Button requires="ticket.reassign" size="sm" variant="secondary" onClick={() => { setPendingAssignee(String(assigneeId ?? '')); setReassignModalOpen(true) }}>
+                  <Button requires="ticket.reassign" size="sm" variant="secondary" onClick={() => { setPendingAssignee(String(assignee?.id ?? '')); setReassignModalOpen(true) }}>
                     Reassign
                   </Button>
                   <Button
@@ -229,10 +236,8 @@ export function TicketDetail() {
                   </p>
                   <Button
                     requires="ticket.update" size="sm" variant="outline" className="mt-3"
-                    onClick={() => {
-                      addActivity('confirmation_request_resent')
-                      info('Confirmation Request Resent', `A new request was sent to ${ticket.customer_name}.`)
-                    }}
+                    loading={logActivity.isPending}
+                    onClick={() => record('confirmation_request_resent', 'Confirmation Request Resent', `A new request was sent to ${ticket.customer_name}.`)}
                   >
                     Resend confirmation request
                   </Button>
@@ -267,7 +272,11 @@ export function TicketDetail() {
                           </div>
                         </div>
                         {(c.status === 'pending' || c.status === 'in_progress' || c.status === 'overdue') && (
-                          <Button requires="commitment.update" size="sm" variant="secondary" onClick={() => completeCommitment(c.id)}>
+                          <Button
+                            requires="commitment.update" size="sm" variant="secondary"
+                            disabled={completeCommitmentMutation.isPending}
+                            onClick={() => completeCommitment(c.id)}
+                          >
                             Complete
                           </Button>
                         )}
@@ -277,6 +286,9 @@ export function TicketDetail() {
                 </div>
               )}
             </Card>
+
+            {/* Calls, with the AI agent's transcript and summary where recorded */}
+            <CallsPanel calls={calls} />
 
             {/* Activity timeline */}
             <Card>
@@ -393,12 +405,12 @@ export function TicketDetail() {
           )}
           {pendingStatus === 'escalated' && (
             <p className="text-xs text-red-400 bg-red-950/40 border border-red-800/40 rounded-lg px-3 py-2">
-              Manager Rajan Iyer will be notified immediately.
+              The support manager will be notified immediately.
             </p>
           )}
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setStatusModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!pendingStatus} onClick={applyStatus}>Apply</Button>
+            <Button variant="ghost" onClick={() => setStatusModalOpen(false)} disabled={changeStatus.isPending}>Cancel</Button>
+            <Button variant="primary" disabled={!pendingStatus} onClick={applyStatus} loading={changeStatus.isPending}>Apply</Button>
           </div>
         </div>
       </Modal>
@@ -410,17 +422,18 @@ export function TicketDetail() {
             label="Assign to"
             value={pendingAssignee}
             onChange={(e) => setPendingAssignee(e.target.value)}
+            disabled={assignable.isLoading}
           >
-            <option value="">Select employee…</option>
-            {mockEmployees.filter((e) => e.role === 'employee').map((e) => (
+            <option value="">{assignable.isLoading ? 'Loading…' : 'Select employee…'}</option>
+            {people.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name} — {e.skills.join(', ')}
               </option>
             ))}
           </Select>
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setReassignModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!pendingAssignee} onClick={applyReassign}>Reassign</Button>
+            <Button variant="ghost" onClick={() => setReassignModalOpen(false)} disabled={reassign.isPending}>Cancel</Button>
+            <Button variant="primary" disabled={!pendingAssignee} onClick={applyReassign} loading={reassign.isPending}>Reassign</Button>
           </div>
         </div>
       </Modal>
@@ -441,9 +454,9 @@ export function TicketDetail() {
             value={newCommitDesc}
             onChange={(e) => setNewCommitDesc(e.target.value)}
           />
-          <Select label="Owner" value={newCommitOwner} onChange={(e) => setNewCommitOwner(e.target.value)}>
-            <option value="">Select owner…</option>
-            {mockEmployees.filter((e) => e.role === 'employee').map((e) => (
+          <Select label="Owner" value={newCommitOwner} onChange={(e) => setNewCommitOwner(e.target.value)} disabled={assignable.isLoading}>
+            <option value="">{assignable.isLoading ? 'Loading…' : 'Select owner…'}</option>
+            {people.map((e) => (
               <option key={e.id} value={e.id}>{e.name}</option>
             ))}
           </Select>
@@ -454,8 +467,13 @@ export function TicketDetail() {
             onChange={(e) => setNewCommitDue(e.target.value)}
           />
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setCommitmentModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!newCommitDesc.trim() || !newCommitDue} onClick={addCommitment}>
+            <Button variant="ghost" onClick={() => setCommitmentModalOpen(false)} disabled={addCommitmentMutation.isPending}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!newCommitDesc.trim() || !newCommitDue}
+              onClick={addCommitment}
+              loading={addCommitmentMutation.isPending}
+            >
               Add Commitment
             </Button>
           </div>
@@ -479,7 +497,14 @@ export function TicketDetail() {
           </p>
           <div className="flex gap-2 justify-end pt-1">
             <Button variant="ghost" onClick={() => setCallModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => { setCallModalOpen(false); addActivity('manual_call_initiated'); success('Call Initiated', `Calling ${ticket.customer_name}…`) }}>
+            <Button
+              variant="primary"
+              loading={logActivity.isPending}
+              onClick={async () => {
+                await record('manual_call_initiated', 'Call Initiated', `Calling ${ticket.customer_name}…`)
+                setCallModalOpen(false)
+              }}
+            >
               <Phone className="h-3.5 w-3.5" /> Call Now
             </Button>
           </div>

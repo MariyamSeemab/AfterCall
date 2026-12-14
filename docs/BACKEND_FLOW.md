@@ -554,9 +554,9 @@ Common list query parameters, matching the filters the frontend list pages alrea
 | GET | `/dashboard/admin` | Employee counts, audit events in 7 days | admin | Dashboard (admin) |
 | GET | `/calls` | `q`, `outcome`, `recovery`, `direction`, `from`, `to` | all roles (admin read-only). For agents, `ticket_id` is returned only for their own tickets. | Calls |
 | GET | `/calls/{id}` | Call detail with transcript link | all roles (agents: only if the linked ticket is theirs) | Ticket detail |
-| GET | `/calls/{id}/transcript` | Turns and AI summary | manager, supervisor, agent | Ticket detail (new panel) |
-| GET | `/recovery-attempts` | Scheduled and past attempts | manager, supervisor | Calls (new tab) |
-| POST | `/recovery-attempts/{id}/cancel` | Cancel a pending callback | manager, supervisor | Calls (new tab) |
+| GET | `/calls/{id}/transcript` | Turns and AI summary. Agents: only for calls on their own tickets (else `404`). Viewers: `403`, because transcripts hold the customer's own words. | admin (read-only), manager, supervisor, agent | Ticket detail, Calls panel |
+| GET | `/recovery-attempts` | `q`, `status`, `from`, `to`. Each row carries `max_attempts` from settings. | admin (read-only), manager, supervisor | Recovery Queue page |
+| POST | `/recovery-attempts/{id}/cancel` | Cancel a pending callback. `409` if it is not pending. Audited. | manager, supervisor | Recovery Queue page |
 | GET | `/tickets` | `q`, `status`, `priority`, `assignee` (id or `me`), `from`, `to`. Agents are always scoped to `assigned_to = me`, whatever filter they send. | all roles (admin read-only) | Tickets |
 | POST | `/tickets` | Manual ticket | manager, supervisor, agent (assigned to themselves) | Tickets (new button) |
 | GET | `/tickets/{id}` | Detail with commitments, assignments, events. Another agent's ticket returns `404`. | all roles (admin read-only) | Ticket detail |
@@ -585,8 +585,8 @@ Common list query parameters, matching the filters the frontend list pages alrea
 | POST | `/notifications/{id}/read`, `/read-all` | | all | Bell |
 | DELETE | `/notifications/{id}` | Dismiss | all | Bell |
 | GET | `/search` | `q`; grouped results filtered by role | all | Global search |
-| GET | `/ai-agent/status` | enabled, state, active_calls, next_attempt_at | all | Top bar indicator (new) |
-| POST | `/ai-agent/pause`, `/resume` | Stop or start automatic callbacks | admin, manager | Top bar indicator (new) |
+| GET | `/ai-agent/status` | See section 10. The frontend refetches it every 15 seconds. | all | Top bar status chip |
+| POST | `/ai-agent/pause`, `/resume` | Stop or start automatic callbacks. Idempotent. Audited once per real change (`ai_agent_paused`, `ai_agent_resumed`). | admin, manager | Top bar status chip |
 | GET | `/{resource}/export` | CSV with the same filters as the list | same as list | Export CSV buttons |
 
 Twilio endpoints (no user auth, Twilio signature required):
@@ -613,16 +613,42 @@ Pages currently export CSV in the browser from data already loaded. Once lists a
 
 ## 10. AI agent visibility
 
-The AI agent should be visible in the product, not only in the audit log.
+The AI agent is visible in the product, not only in the audit log. This is built in the frontend against the mock server and needs these endpoints.
 
-- `GET /ai-agent/status` returns `{enabled, state: "idle" | "calling" | "paused", active_calls, next_attempt_at, today: {placed, answered, tickets_created}}`.
-- `POST /ai-agent/pause` and `/resume` set a per-business flag read by `is_eligible`. Pausing does not interrupt calls in progress.
-- Calls that the AI placed or handled carry `handled_by = "ai_agent"`. Ticket events and the audit log already use actor type `ai_agent`.
+**Status.** `GET /ai-agent/status` returns:
 
-Frontend placement: a status chip in the top bar (idle, calling, paused, with the next scheduled call), an "AI" badge on calls and tickets the agent created, and the transcript and summary on ticket detail. Pause and resume controls for admin and manager.
+```json
+{
+  "enabled": true,
+  "state": "idle",
+  "active_calls": 0,
+  "next_attempt_at": "2026-01-01T10:20:00Z",
+  "paused_by": null,
+  "last_24h": { "placed": 2, "answered": 1, "tickets_created": 1 }
+}
+```
+
+- `state` is `paused` when `enabled` is false, `calling` when a recovery call is in progress, and `idle` otherwise.
+- `next_attempt_at` is the earliest pending callback, and is `null` while paused or when nothing is scheduled.
+- `POST /ai-agent/pause` and `/resume` set a per-business flag that `is_eligible` reads before every callback. Pausing never interrupts a call in progress, and scheduled callbacks stay in the queue (the worker skips them until resumed). Both calls are idempotent and each real change writes an audit row.
+- Permission: everyone reads the status, only admin and manager change it (`ai.control`).
+
+**Markers.** Calls the AI handled carry `handled_by = "ai_agent"` (or `"human"`). Tickets the AI created carry `source = "ai_agent"`. The frontend shows an "AI" badge on calls and tickets, and "Created by AI agent" on ticket detail.
+
+**Recovery queue.** `GET /recovery-attempts` backs the Recovery Queue page: customer, when the call was missed, attempt number out of the configured maximum, callback time, and status (`pending`, `placed`, `answered`, `no_answer`, `failed`, `cancelled`). A manager or supervisor can cancel a pending attempt. Admin has read-only access. Agents and viewers do not see this page.
+
+**Transcripts.** `GET /calls/{id}/transcript` returns the AI's summary and the turns of the conversation (`speaker`: `ai` or `customer`, `text`, `at`). A ticket's call list includes `has_transcript`, which is false for roles that may not read transcripts, so the UI never offers a link that would be refused.
+
+## Frontend layout and accessibility
+
+These are frontend behaviors the backend does not need to know about, recorded so they are not undone by accident:
+
+- Below the `lg` breakpoint the sidebar is a slide-in drawer opened from the top bar. Search becomes an icon that opens a bar across the top.
+- Dialogs use `role="dialog"` with `aria-modal`, keep Tab inside, close on Escape, and return focus to the control that opened them.
+- Clickable table rows work with the keyboard (Enter or Space). Form labels are linked to their fields. Toasts are announced to screen readers. The top-bar menus close on Escape.
+- Chart colors follow the theme (`lib/useChartTheme.ts`) and the light theme has overrides for every tinted status color in use. When adding a new Tailwind color class, add its light override in `index.css` too.
 
 ---
-
 ## 11. Notifications
 
 Today the bell derives notifications from mock data. Replace with `notifications` rows created by the services (overdue commitment, new escalation, unconfirmed resolution, new assignment).
@@ -637,42 +663,36 @@ Today the bell derives notifications from mock data. Replace with `notifications
 
 ### Current state
 
-`QueryClientProvider` is mounted in `main.tsx` and `lib/api.ts` has an axios client with a bearer-token interceptor, but nothing calls them. Every page imports from `lib/mockData.ts`, filters, sorts, and paginates in the browser, and keeps changes in local component state, so they vanish on refresh.
+The frontend now reaches data only through a data layer in `frontend/src/lib/data/`, so connecting the backend means replacing one file, not editing pages.
 
-### Replace mock data page by page
+| File | Role | Changes when the backend arrives? |
+|---|---|---|
+| `hooks.ts` | React Query hooks (`useTickets`, `useChangeTicketStatus`, ...). Pages use only these. | No |
+| `types.ts` | Query parameters and response shapes. They match the REST contract below. | Replace with generated types (`openapi-typescript`) |
+| `repository.ts` | **The mock server.** Every read and write, with the same permission checks, ownership rules, validation and status codes (401/403/404/409/422) the FastAPI backend enforces. Throws `ApiError`. | **Replace** with HTTP calls through `lib/api.ts`; keep the function names and signatures |
+| `db.ts` | In-memory data seeded from `mockData.ts`. Changes persist while the app is open and are lost on reload. | **Delete** |
 
-Create `frontend/src/lib/queries/` with one file per resource (`tickets.ts`, `calls.ts`, and so on) exporting React Query hooks. Pages then swap `mockX` for the hook.
+What this already gives the UI, before any backend exists: loading skeletons, error panels with a retry button, mutation spinners, server-side style filtering, sorting and pagination (pages send `page`, `page_size`, `sort`, `order` and the filters, and render `items` and `total`), CSV export of every matching row (not just the visible page), a notification bell that refetches every 30 seconds, debounced global search, and settings that are saved and validated. The cache is cleared on login and logout so one user's data is never shown to the next.
 
-| Page | Replace | With | Notes |
-|---|---|---|---|
-| Login, AuthContext | `MOCK_ACCOUNTS` | `POST /auth/login`, `GET /auth/me` | Keep `ProtectedRoute`; on app load call `/auth/me` |
-| Profile | `updateProfile`, `changePassword` | `PATCH /auth/me`, `POST /auth/change-password` | |
-| Dashboard | `mockDashboardSummary` and derived lists | `/dashboard/*` by role | Server computes; remove the client-side derivations |
-| Calls | `mockCalls` | `useCalls(filters)` | Send filters as query params |
-| Tickets | `mockTickets` | `useTickets(filters)` | The URL filters already match the API params |
-| Ticket detail | local `status`, `commitments`, activity | `useTicket(id)`, mutations for status, assign, commitment, note, call | After a mutation, invalidate `['ticket', id]` and `['tickets']` |
-| Commitments | `items` local state | `useCommitments`, `completeCommitment`, `escalateCommitment` | |
-| Escalations | `items` local state | `useEscalations`, `reviewEscalation`, `resolveEscalation` | Send the resolution note (the UI collects it but never stores it) |
-| Employees | `employees` local state | `useEmployees`, create, activate, deactivate | |
-| Customers | `mockCustomers` | `useCustomers`, `useCustomerTickets` | |
-| Analytics | `mockDashboardSummary` | `useAnalytics(from, to)` | Add a date range control |
-| Audit Log | `mockAuditLog` | `useAuditLog(filters)` | |
-| Settings | local state with toast only | `GET /settings`, `PUT /settings/{group}` | Currently nothing is saved |
-| Bell | `NotificationContext` derived list | `useNotifications()` | |
-| Global search | local mock search | `GET /search?q=` (debounced 250 ms) | |
-
+Remaining wiring when the backend exists: implement each `repository.ts` function as an HTTP call, make `AuthContext` call `/auth/login` and `/auth/me`, add the 401 refresh handler in `lib/api.ts`, and add `VITE_API_BASE_URL`.
 ### Mechanics
 
-1. **Server-side lists.** `usePagination` and the client-side `filter().sort()` blocks go away; the hook sends `page`, `page_size`, `sort`, `order` and the filters, and the table renders `items` and `total`. `useUrlFilters` and `useSort` stay, they already produce the right parameters. Use `placeholderData: keepPreviousData` so the table does not flash while paging.
-2. **Debounce search** inputs (250 to 300 ms) before they reach the query key.
-3. **Mutations** use `useMutation`. Keep the existing toasts in `onSuccess` and `onError`. For quick feedback on status changes, update the cache optimistically and roll back on error.
-4. **Auth in `api.ts`.** Add a 401 handler: try `/auth/refresh` once, retry the request, and if that fails clear the session and redirect to `/login`. Today the interceptor only rewrites the error message.
-5. **Proxy and config.** `vite.config.ts` already proxies `/api` to `localhost:8000`. For deployed builds, add `VITE_API_BASE_URL` and use it as the axios `baseURL`.
-6. **Types.** Keep `types/index.ts` as the contract. Generate it from the backend's OpenAPI schema (`openapi-typescript`) so the two cannot drift, then delete hand-written duplicates.
-7. **Loading, error, empty.** Pages currently render instantly from memory. Add skeleton rows, an inline error with a retry button, and keep the existing empty states.
-8. **Role-based UI.** Keep `permissions.ts` for hiding links and buttons. The backend enforces the same matrix, so a `403` should show the existing "Access restricted" view.
-9. **Time zones.** Display times in the business timezone from `GET /settings` instead of the browser locale (`en-IN` is hard coded in `lib/utils.ts`).
+Done in the frontend already:
 
+1. **Server-side style lists.** Pages send `page`, `page_size`, `sort`, `order` and the filters, and render `items` and `total`. `placeholderData: keepPreviousData` keeps the table from flashing while paging.
+2. **Debounced search** (250 ms) before the query key changes.
+3. **Mutations** use `useMutation`, with toasts on success and on error. Every change refreshes the active queries.
+4. **Loading, error and empty states** on every list, detail page and dashboard card.
+5. **Role-based UI.** `permissions.ts` hides links and disables buttons. A `403` from the backend shows the existing "Access restricted" view or an error toast.
+
+Still to do when the backend exists:
+
+6. **Auth in `api.ts`.** Add a 401 handler: try `/auth/refresh` once, retry the request, and if that fails clear the session and redirect to `/login`. Today the interceptor only rewrites the error message.
+7. **Proxy and config.** `vite.config.ts` already proxies `/api` to `localhost:8000`. For deployed builds, add `VITE_API_BASE_URL` and use it as the axios `baseURL`.
+8. **Types.** Generate `lib/data/types.ts` and `types/index.ts` from the backend's OpenAPI schema (`openapi-typescript`) so the two cannot drift.
+9. **Optimistic updates.** For quick feedback on status changes, update the cache optimistically and roll back on error. Not needed while the mock responds in about 120 ms.
+10. **Time zones.** Display times in the business timezone from `GET /settings` instead of the browser locale (`en-IN` is hard coded in `lib/utils.ts`).
+11. **CSV export** currently fetches every matching row through the list endpoint. Replace it with the streaming `/{resource}/export` endpoints.
 ### New UI that the backend enables
 
 - AI agent status chip, pause and resume (section 10).

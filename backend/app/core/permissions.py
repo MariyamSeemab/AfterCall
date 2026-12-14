@@ -23,6 +23,8 @@ class Role(str, Enum):
 
 class Resource(str, Enum):
     CALLS = "calls"
+    RECOVERY_QUEUE = "recovery_queue"
+    CALL_TRANSCRIPTS = "call_transcripts"
     TICKETS = "tickets"
     COMMITMENTS = "commitments"
     CUSTOMERS = "customers"
@@ -41,6 +43,8 @@ class Action(str, Enum):
     ESCALATION_UPDATE = "escalation.update"  # review or resolve
     EMPLOYEE_MANAGE = "employee.manage"
     SETTINGS_UPDATE = "settings.update"
+    RECOVERY_UPDATE = "recovery.update"      # cancel a scheduled callback
+    AI_CONTROL = "ai.control"                # pause or resume the AI agent's automatic callbacks
 
 
 _ALL = frozenset(Role)
@@ -49,6 +53,9 @@ _NON_ADMIN = _ALL - {Role.ADMIN}
 READ_ACCESS: dict[Resource, frozenset[Role]] = {
     # Admin has read-only oversight of operational data.
     Resource.CALLS: _ALL,
+    Resource.RECOVERY_QUEUE: frozenset({Role.ADMIN, Role.MANAGER, Role.SUPERVISOR}),
+    # Transcripts hold the customer's own words, so viewers do not get them.
+    Resource.CALL_TRANSCRIPTS: frozenset({Role.ADMIN, Role.MANAGER, Role.SUPERVISOR, Role.AGENT}),
     Resource.TICKETS: _ALL,
     Resource.COMMITMENTS: _ALL,
     Resource.CUSTOMERS: _ALL,
@@ -68,6 +75,8 @@ ACTION_ACCESS: dict[Action, frozenset[Role]] = {
     Action.ESCALATION_UPDATE: frozenset({Role.ADMIN, Role.MANAGER, Role.SUPERVISOR}),
     Action.EMPLOYEE_MANAGE: frozenset({Role.ADMIN, Role.MANAGER}),
     Action.SETTINGS_UPDATE: frozenset({Role.ADMIN}),
+    Action.RECOVERY_UPDATE: frozenset({Role.MANAGER, Role.SUPERVISOR}),
+    Action.AI_CONTROL: frozenset({Role.ADMIN, Role.MANAGER}),
 }
 
 

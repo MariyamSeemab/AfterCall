@@ -14,7 +14,7 @@ export function Thead({ children }: { children: React.ReactNode }) {
 
 export function Th({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <th className={cn('px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wide', className)}>
+    <th scope="col" className={cn('px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wide', className)}>
       {children}
     </th>
   )
@@ -37,6 +37,7 @@ export function SortableTh({
 }) {
   return (
     <th
+      scope="col"
       aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
       className={cn('px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide', className)}
     >
@@ -72,10 +73,15 @@ export function Tr({
     <tr
       className={cn(
         'transition-colors',
-        onClick && 'cursor-pointer hover:bg-slate-800/50',
+        onClick && 'cursor-pointer hover:bg-slate-800/50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500',
         className,
       )}
       onClick={onClick}
+      // A clickable row is reachable and operable from the keyboard. Keys pressed on a button inside the row stay with that button.
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick() }
+      } : undefined}
     >
       {children}
     </tr>

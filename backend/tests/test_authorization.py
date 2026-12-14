@@ -20,6 +20,8 @@ A, M, S, G, V = "admin", "manager", "supervisor", "agent", "viewer"
 
 READ_MATRIX = {
     Resource.CALLS:             {A, M, S, G, V},
+    Resource.RECOVERY_QUEUE:    {A, M, S},
+    Resource.CALL_TRANSCRIPTS:  {A, M, S, G},
     Resource.TICKETS:           {A, M, S, G, V},
     Resource.COMMITMENTS:       {A, M, S, G, V},
     Resource.CUSTOMERS:         {A, M, S, G, V},
@@ -38,6 +40,8 @@ ACTION_MATRIX = {
     Action.ESCALATION_UPDATE: {A, M, S},
     Action.EMPLOYEE_MANAGE:   {A, M},
     Action.SETTINGS_UPDATE:   {A},
+    Action.RECOVERY_UPDATE:   {M, S},
+    Action.AI_CONTROL:        {A, M},
 }
 
 

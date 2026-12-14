@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { UserCircle, Download } from 'lucide-react'
 import { TopBar } from '@/components/layout/TopBar'
 import { Card } from '@/components/ui/Card'
@@ -7,109 +8,71 @@ import { Input, Select } from '@/components/ui/Input'
 import { Pagination } from '@/components/ui/Pagination'
 import { useToast } from '@/components/ui/Toast'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { Skeleton, SkeletonRows } from '@/components/ui/Skeleton'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
+import { AiBadge } from '@/components/ui/AiBadge'
 import { TicketStatusBadge, PriorityBadge } from '@/components/ui/Badge'
-import { mockCustomers, mockCalls } from '@/lib/mockData'
-import { useAuth } from '@/context/AuthContext'
-import { useVisibleTickets } from '@/lib/visibility'
+import { useCustomerDetail, useCustomerLanguages, useCustomers, useExport } from '@/lib/data/hooks'
+import type { CustomerQuery } from '@/lib/data/types'
 import { maskPhone, formatTimeAgo, formatDateTime } from '@/lib/utils'
-import { useNavigate } from 'react-router-dom'
 import { downloadCsv, csvFilename } from '@/lib/csv'
-import { usePagination } from '@/lib/usePagination'
-import { useUrlFilters, useSort } from '@/lib/listState'
-import type { Customer } from '@/types'
+import { usePageState } from '@/lib/usePagination'
+import { useSort, useUrlFilters } from '@/lib/listState'
 
 type SortKey = 'name' | 'language' | 'open' | 'total'
-type Row = { customer: Customer; open: number; total: number }
 
-function compare(a: Row, b: Row, key: SortKey): number {
-  switch (key) {
-    case 'name':     return a.customer.name.localeCompare(b.customer.name)
-    case 'language': return a.customer.preferred_language.localeCompare(b.customer.preferred_language)
-    case 'open':     return a.open - b.open
-    case 'total':    return a.total - b.total
-  }
-}
+const COLUMNS = 6
 
 export function Customers() {
   const navigate = useNavigate()
-  const [selected, setSelected] = useState<Customer | null>(null)
+  const { success, info, error: showError } = useToast()
+  const exporter = useExport()
+  const [selectedId, setSelectedId] = useState<number | null>(null)
 
-  const { success, info } = useToast()
-  const { user } = useAuth()
-  const visibleTickets = useVisibleTickets()
   const filters = useUrlFilters()
   const sort = useSort<SortKey>('name', 'asc', ['open', 'total'])
   const search = filters.get('q')
   const language = filters.get('language', 'all')
   const openOnly = filters.get('open') === '1'
 
-  const rows = useMemo<Row[]>(
-    () =>
-      mockCustomers.map((customer) => {
-        const tickets = visibleTickets.filter((t) => t.customer_id === customer.id)
-        const open = tickets.filter((t) => !['closed', 'customer_confirmed'].includes(t.status)).length
-        return { customer, open, total: tickets.length }
-      })
-        // Agents only get the customer information needed for tickets assigned to them.
-        .filter((r) => user?.role !== 'agent' || r.total > 0),
-    [visibleTickets, user?.role],
-  )
+  const filterKey = [search, language, openOnly, sort.key, sort.dir].join('|')
+  const { page, setPage, pageSize, setPageSize } = usePageState(filterKey)
 
-  const languages = useMemo(
-    () => Array.from(new Set(mockCustomers.map((c) => c.preferred_language))).sort(),
-    [],
-  )
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const digits = search.replace(/\D/g, '')
-    const result = rows.filter(
-      ({ customer: c, open }) =>
-        (!q || c.name.toLowerCase().includes(q) || (digits !== '' && c.phone_e164.replace(/\D/g, '').includes(digits))) &&
-        (language === 'all' || c.preferred_language === language) &&
-        (!openOnly || open > 0),
-    )
-    const dir = sort.dir === 'asc' ? 1 : -1
-    return [...result].sort((a, b) => compare(a, b, sort.key) * dir)
-  }, [rows, search, language, openOnly, sort.key, sort.dir])
-
-  const resetKey = [search, language, openOnly, sort.key, sort.dir].join('|')
-  const { page, setPage, pageSize, setPageSize, totalPages, pageItems, total } = usePagination(filtered, resetKey)
-
-  function exportCsv() {
-    if (filtered.length === 0) {
-      info('Nothing to export', 'No customers match the current filters.')
-      return
-    }
-    downloadCsv(
-      csvFilename('customers'),
-      ['Customer', 'Phone', 'Language', 'Open Tickets', 'Total Tickets'],
-      filtered.map(({ customer: c, open, total: count }) => [c.name, maskPhone(c.phone_e164), c.preferred_language, open, count]),
-    )
-    success('Export Ready', `${filtered.length} customer${filtered.length === 1 ? '' : 's'} exported.`)
+  const filterParams: Omit<CustomerQuery, 'page' | 'page_size'> = {
+    q: search || undefined,
+    language: language === 'all' ? undefined : language,
+    open_only: openOnly || undefined,
+    sort: sort.key,
+    order: sort.dir,
   }
 
-  const customerTickets = selected
-    ? visibleTickets.filter((t) => t.customer_id === selected.id)
-    : []
+  const query = useCustomers({ ...filterParams, page, page_size: pageSize })
+  const languages = useCustomerLanguages().data?.items ?? []
+  const detail = useCustomerDetail(selectedId)
+  const rows = query.data?.items ?? []
+  const total = query.data?.total ?? 0
 
-  // Call history. For agents, only calls linked to their own tickets.
-  const customerCalls = selected
-    ? mockCalls
-        .filter((c) => c.customer_id === selected.id)
-        .filter((c) => user?.role !== 'agent' || visibleTickets.some((t) => t.id === c.ticket_id))
-        .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
-    : []
+  async function exportCsv() {
+    try {
+      const all = await exporter.customers(filterParams)
+      if (all.length === 0) {
+        info('Nothing to export', 'No customers match the current filters.')
+        return
+      }
+      downloadCsv(
+        csvFilename('customers'),
+        ['Customer', 'Phone', 'Language', 'Open Tickets', 'Total Tickets'],
+        all.map(({ customer: c, open, total: count }) => [c.name, maskPhone(c.phone_e164), c.preferred_language, open, count]),
+      )
+      success('Export Ready', `${all.length} customer${all.length === 1 ? '' : 's'} exported.`)
+    } catch (e) {
+      showError('Export failed', e instanceof Error ? e.message : undefined)
+    }
+  }
 
-  // Several tickets in the same category from one customer suggests a recurring problem.
-  const repeatCategories = Object.entries(
-    customerTickets.reduce<Record<string, number>>((acc, t) => {
-      acc[t.category] = (acc[t.category] ?? 0) + 1
-      return acc
-    }, {}),
-  ).filter(([, n]) => n > 1)
+  const d = detail.data
 
   return (
     <div>
@@ -122,7 +85,7 @@ export function Customers() {
             value={search}
             onChange={(e) => filters.set('q', e.target.value)}
           />
-          <Select value={language} onChange={(e) => filters.set('language', e.target.value)}>
+          <Select aria-label="Filter by language" value={language} onChange={(e) => filters.set('language', e.target.value)}>
             <option value="all">All languages</option>
             {languages.map((l) => (
               <option key={l} value={l} className="capitalize">{l}</option>
@@ -152,88 +115,102 @@ export function Customers() {
             <Download className="h-3.5 w-3.5" /> Export CSV
           </Button>
         </div>
+
         <Card>
-          <Table>
-            <Thead>
-              <tr>
-                <SortableTh {...sort.props('name')}>Customer</SortableTh>
-                <Th>Phone</Th>
-                <SortableTh {...sort.props('language')}>Language</SortableTh>
-                <SortableTh {...sort.props('open')}>Open Tickets</SortableTh>
-                <SortableTh {...sort.props('total')}>Total Tickets</SortableTh>
-                <Th>Actions</Th>
-              </tr>
-            </Thead>
-            <Tbody>
-              {pageItems.map(({ customer: c, open, total: ticketCount }) => {
-                return (
-                  <Tr key={c.id} onClick={() => setSelected(c)} className="cursor-pointer hover:bg-slate-800/40">
-                    <Td>
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-8 w-8 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200 shrink-0">
-                          {c.name[0]}
+          {query.isError ? (
+            <ErrorState error={query.error} onRetry={() => query.refetch()} />
+          ) : (
+            <>
+              <Table>
+                <Thead>
+                  <tr>
+                    <SortableTh {...sort.props('name')}>Customer</SortableTh>
+                    <Th>Phone</Th>
+                    <SortableTh {...sort.props('language')}>Language</SortableTh>
+                    <SortableTh {...sort.props('open')}>Open Tickets</SortableTh>
+                    <SortableTh {...sort.props('total')}>Total Tickets</SortableTh>
+                    <Th>Actions</Th>
+                  </tr>
+                </Thead>
+                <Tbody>
+                  {query.isLoading && <SkeletonRows columns={COLUMNS} />}
+                  {rows.map(({ customer: c, open, total: ticketCount }) => (
+                    <Tr key={c.id} onClick={() => setSelectedId(c.id)}>
+                      <Td>
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-8 w-8 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200 shrink-0">
+                            {c.name[0]}
+                          </div>
+                          <span className="text-slate-200 font-medium">{c.name}</span>
                         </div>
-                        <span className="text-slate-200 font-medium">{c.name}</span>
-                      </div>
-                    </Td>
-                    <Td><span className="font-mono text-xs">{maskPhone(c.phone_e164)}</span></Td>
-                    <Td><span className="text-slate-400 capitalize">{c.preferred_language}</span></Td>
-                    <Td>
-                      <span className={open > 0 ? 'text-amber-400 font-medium' : 'text-slate-500'}>{open}</span>
-                    </Td>
-                    <Td><span className="text-slate-400">{ticketCount}</span></Td>
-                    <Td>
-                      <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setSelected(c) }}>
-                        View History
-                      </Button>
-                    </Td>
-                  </Tr>
-                )
-              })}
-            </Tbody>
-          </Table>
-          {total === 0 && (
-            <EmptyState icon={UserCircle} title={mockCustomers.length === 0 ? 'No customers yet' : 'No customers match'} />
+                      </Td>
+                      <Td><span className="font-mono text-xs">{maskPhone(c.phone_e164)}</span></Td>
+                      <Td><span className="text-slate-400 capitalize">{c.preferred_language}</span></Td>
+                      <Td>
+                        <span className={open > 0 ? 'text-amber-400 font-medium' : 'text-slate-500'}>{open}</span>
+                      </Td>
+                      <Td><span className="text-slate-400">{ticketCount}</span></Td>
+                      <Td>
+                        <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setSelectedId(c.id) }}>
+                          View History
+                        </Button>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+              {!query.isLoading && total === 0 && (
+                <EmptyState icon={UserCircle} title={filters.hasAny ? 'No customers match' : 'No customers yet'} />
+              )}
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </>
           )}
-          <Pagination page={page} pageSize={pageSize} total={total} totalPages={totalPages} onPageChange={setPage} onPageSizeChange={setPageSize} />
         </Card>
       </div>
 
       {/* Customer detail modal */}
       <Modal
-        open={selected !== null}
-        onClose={() => setSelected(null)}
-        title={selected?.name ?? ''}
+        open={selectedId !== null}
+        onClose={() => setSelectedId(null)}
+        title={d?.customer.name ?? 'Customer'}
         size="lg"
       >
-        {selected && (
+        {detail.isLoading && (
+          <div className="space-y-3">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        )}
+        {detail.isError && <ErrorState error={detail.error} onRetry={() => detail.refetch()} />}
+        {d && (
           <div className="space-y-4">
             {/* Contact info */}
             <div className="flex items-center gap-3 p-3 bg-slate-800 rounded-lg">
               <div className="h-10 w-10 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200 text-lg shrink-0">
-                {selected.name[0]}
+                {d.customer.name[0]}
               </div>
               <div>
-                <p className="font-semibold text-slate-100">{selected.name}</p>
-                <p className="text-xs text-slate-400 font-mono">{maskPhone(selected.phone_e164)}</p>
-                <p className="text-xs text-slate-500 capitalize">Language: {selected.preferred_language}</p>
+                <p className="font-semibold text-slate-100">{d.customer.name}</p>
+                <p className="text-xs text-slate-400 font-mono">{maskPhone(d.customer.phone_e164)}</p>
+                <p className="text-xs text-slate-500 capitalize">Language: {d.customer.preferred_language}</p>
               </div>
             </div>
 
             {/* Ticket history */}
             <div>
               <p className="text-xs text-slate-500 uppercase tracking-wide font-medium mb-2">
-                Ticket History ({customerTickets.length})
+                Ticket History ({d.tickets.length})
               </p>
-              {customerTickets.length === 0 ? (
+              {d.tickets.length === 0 ? (
                 <p className="text-sm text-slate-500">No tickets for this customer.</p>
               ) : (
                 <div className="space-y-2">
-                  {customerTickets.map((t) => (
-                    <div
+                  {d.tickets.map((t) => (
+                    <button
+                      type="button"
                       key={t.id}
-                      onClick={() => { setSelected(null); navigate(`/tickets/${t.id}`) }}
-                      className="flex items-center justify-between p-3 bg-slate-800/60 rounded-lg cursor-pointer hover:bg-slate-800 transition-colors"
+                      onClick={() => { setSelectedId(null); navigate(`/tickets/${t.id}`) }}
+                      className="w-full text-left flex items-center justify-between p-3 bg-slate-800/60 rounded-lg hover:bg-slate-800 transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -244,31 +221,34 @@ export function Customers() {
                         <p className="text-xs text-slate-500">{formatTimeAgo(t.created_at)}</p>
                       </div>
                       <TicketStatusBadge status={t.status} />
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
             </div>
 
-            {repeatCategories.length > 0 && (
+            {d.repeat_categories.length > 0 && (
               <p className="text-xs text-amber-400 bg-amber-950/40 border border-amber-800/40 rounded-lg px-3 py-2">
                 Possible repeat issue:{' '}
-                {repeatCategories.map(([cat, n]) => `${cat} (${n} tickets)`).join(', ')}
+                {d.repeat_categories.map((r) => `${r.category} (${r.count} tickets)`).join(', ')}
               </p>
             )}
 
             {/* Call history */}
             <div>
               <p className="text-xs text-slate-500 uppercase tracking-wide font-medium mb-2">
-                Call History ({customerCalls.length})
+                Call History ({d.calls.length})
               </p>
-              {customerCalls.length === 0 ? (
+              {d.calls.length === 0 ? (
                 <p className="text-sm text-slate-500">No calls to show.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {customerCalls.map((c) => (
+                  {d.calls.map((c) => (
                     <div key={c.id} className="flex items-center justify-between p-2.5 bg-slate-800/60 rounded-lg text-xs">
-                      <span className="text-slate-300 capitalize">{c.direction} · {c.outcome.replace(/_/g, ' ')}</span>
+                      <span className="flex items-center gap-2 text-slate-300 capitalize">
+                        {c.direction} · {c.outcome.replace(/_/g, ' ')}
+                        {c.handled_by === 'ai_agent' && <AiBadge />}
+                      </span>
                       <span className="text-slate-500">{formatDateTime(c.started_at)}</span>
                     </div>
                   ))}
@@ -277,7 +257,7 @@ export function Customers() {
             </div>
 
             <div className="flex justify-end pt-1">
-              <Button variant="ghost" onClick={() => setSelected(null)}>Close</Button>
+              <Button variant="ghost" onClick={() => setSelectedId(null)}>Close</Button>
             </div>
           </div>
         )}

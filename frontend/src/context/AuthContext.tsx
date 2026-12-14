@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Role } from '@/lib/permissions'
 
@@ -63,6 +64,7 @@ function getPasswordOverrides(): Record<string, string> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const queryClient = useQueryClient()
 
   // Restore session on mount
   useEffect(() => {
@@ -106,12 +108,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const store = remember ? localStorage : sessionStorage
     store.setItem(USER_KEY, JSON.stringify(finalUser))
     store.setItem(TOKEN_KEY, `mock_token_${Date.now()}`)
+    // Drop everything cached for the previous user before showing the next one's data.
+    queryClient.clear()
     setUser(finalUser)
   }
 
   function logout() {
     clearSession()
     setUser(null)
+    queryClient.clear()
   }
 
   function updateProfile(changes: Partial<Pick<User, 'name' | 'phone'>>) {

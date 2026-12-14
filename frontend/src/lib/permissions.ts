@@ -17,6 +17,7 @@ const OVERSIGHT: Role[] = ['admin', ...OPERATIONS]
 export const ROUTE_ROLES: Record<string, Role[]> = {
   // Visibility: who can open the page.
   '/calls': OVERSIGHT,
+  '/recovery': ['admin', 'manager', 'supervisor'],
   '/tickets': OVERSIGHT,
   '/commitments': OVERSIGHT,
   '/customers': OVERSIGHT,
@@ -44,6 +45,9 @@ export type Action =
   | 'commitment.update'  // create or complete commitments
   | 'escalation.update'  // review or resolve escalations
   | 'employee.manage'
+  | 'settings.update'
+  | 'recovery.update'    // cancel a scheduled callback
+  | 'ai.control'         // pause or resume the AI agent's automatic callbacks
 
 const ACTIONS: Record<Action, Role[]> = {
   'ticket.update':     ['manager', 'supervisor', 'agent'],
@@ -51,6 +55,19 @@ const ACTIONS: Record<Action, Role[]> = {
   'commitment.update': ['manager', 'supervisor', 'agent'],
   'escalation.update': ['admin', 'manager', 'supervisor'],
   'employee.manage':   ['admin', 'manager'],
+  'settings.update':   ['admin'],
+  'recovery.update':   ['manager', 'supervisor'],
+  'ai.control':        ['admin', 'manager'],
+}
+
+/** Call transcripts contain the customer's own words, so viewers do not get them. */
+export function canReadTranscripts(role: Role | undefined): boolean {
+  return role === 'admin' || role === 'manager' || role === 'supervisor' || role === 'agent'
+}
+
+/** Business-wide dashboard numbers. Agents get their own summary instead. */
+export function canReadDashboardSummary(role: Role | undefined): boolean {
+  return role === 'admin' || role === 'manager' || role === 'supervisor' || role === 'viewer'
 }
 
 export function can(role: Role | undefined, action: Action): boolean {

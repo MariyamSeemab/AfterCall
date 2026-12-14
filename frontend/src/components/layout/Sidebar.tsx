@@ -2,6 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   PhoneCall,
+  PhoneForwarded,
   Ticket,
   Clock,
   AlertTriangle,
@@ -15,12 +16,14 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/AuthContext'
+import { useBusiness } from '@/lib/data/hooks'
 import { canAccess, ROLE_LABELS } from '@/lib/permissions'
 import type { Role } from '@/lib/permissions'
 
 const navItems = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/calls', label: 'Calls & Recovery', icon: PhoneCall },
+  { to: '/calls', label: 'Calls', icon: PhoneCall },
+  { to: '/recovery', label: 'Recovery Queue', icon: PhoneForwarded },
   { to: '/tickets', label: 'Tickets', icon: Ticket },
   { to: '/commitments', label: 'Commitments', icon: Clock },
   { to: '/escalations', label: 'Escalations', icon: AlertTriangle },
@@ -42,6 +45,7 @@ const HOME_LABEL: Record<Role, string> = {
 
 export function Sidebar() {
   const { user, logout } = useAuth()
+  const { data: business } = useBusiness()
   const navigate = useNavigate()
   const visibleItems = navItems
     .filter((i) => canAccess(user?.role, i.to))
@@ -61,7 +65,7 @@ export function Sidebar() {
         </div>
         <div>
           <span className="font-bold text-slate-100 tracking-tight">AFTERCALL</span>
-          <p className="text-xs text-slate-500 leading-none mt-0.5">ABC Computer Care</p>
+          <p className="text-xs text-slate-500 leading-none mt-0.5">{business?.name ?? ' '}</p>
         </div>
       </div>
 

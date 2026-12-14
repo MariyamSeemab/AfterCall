@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle, Download } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { TopBar } from '@/components/layout/TopBar'
@@ -7,31 +7,28 @@ import { Table, Thead, Th, SortableTh, Tbody, Tr, Td } from '@/components/ui/Tab
 import { Pagination } from '@/components/ui/Pagination'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SkeletonRows } from '@/components/ui/Skeleton'
 import { Modal } from '@/components/ui/Modal'
 import { Input, Select } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
-import { mockEscalations } from '@/lib/mockData'
+import {
+  useEscalations,
+  useExport,
+  useResolveEscalation,
+  useReviewEscalation,
+} from '@/lib/data/hooks'
+import type { EscalationQuery } from '@/lib/data/types'
 import { formatTimeAgo } from '@/lib/utils'
 import { downloadCsv, csvFilename } from '@/lib/csv'
-import { usePagination } from '@/lib/usePagination'
-import { useUrlFilters, useSort, inDateRange } from '@/lib/listState'
+import { usePageState } from '@/lib/usePagination'
+import { useSort, useUrlFilters } from '@/lib/listState'
 import { useAuth } from '@/context/AuthContext'
 import { canAccess } from '@/lib/permissions'
-import type { Escalation } from '@/types'
 
 type SortKey = 'ticket' | 'level' | 'status' | 'manager' | 'created_at'
 
-const STATUS_RANK: Record<Escalation['status'], number> = { open: 0, in_review: 1, resolved: 2 }
-
-function compare(a: Escalation, b: Escalation, key: SortKey): number {
-  switch (key) {
-    case 'ticket':     return a.ticket_number.localeCompare(b.ticket_number, undefined, { numeric: true })
-    case 'level':      return a.level - b.level
-    case 'status':     return STATUS_RANK[a.status] - STATUS_RANK[b.status]
-    case 'manager':    return (a.assigned_manager_name ?? '').localeCompare(b.assigned_manager_name ?? '')
-    case 'created_at': return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-  }
-}
+const COLUMNS = 7
 
 const levelLabel: Record<number, { label: string; cls: string }> = {
   1: { label: 'Level 1', cls: 'bg-amber-900/50 text-amber-400 border border-amber-700/40' },
@@ -53,9 +50,11 @@ const statusVariant: Record<string, string> = {
 
 export function Escalations() {
   const navigate = useNavigate()
-  const { success, info } = useToast()
+  const { success, info, error: showError } = useToast()
   const { user } = useAuth()
+  const exporter = useExport()
   const canOpenTickets = canAccess(user?.role, '/tickets')
+
   const filters = useUrlFilters()
   const sort = useSort<SortKey>('created_at', 'desc', ['created_at', 'level'])
   const search = filters.get('q')
@@ -63,65 +62,78 @@ export function Escalations() {
   const levelFilter = filters.get('level', 'all')
   const from = filters.get('from')
   const to = filters.get('to')
-  const [items, setItems] = useState<Escalation[]>(mockEscalations)
+
+  const filterKey = [search, statusFilter, levelFilter, from, to, sort.key, sort.dir].join('|')
+  const { page, setPage, pageSize, setPageSize } = usePageState(filterKey)
+
+  const filterParams: Omit<EscalationQuery, 'page' | 'page_size'> = {
+    q: search || undefined,
+    status: statusFilter === 'all' ? undefined : statusFilter,
+    level: levelFilter === 'all' ? undefined : levelFilter,
+    from: from || undefined,
+    to: to || undefined,
+    sort: sort.key,
+    order: sort.dir,
+  }
+
+  const query = useEscalations({ ...filterParams, page, page_size: pageSize })
+  const activeQuery = useEscalations({ status: 'active', page: 1, page_size: 1 })
+  const review = useReviewEscalation()
+  const resolve = useResolveEscalation()
+
+  const rows = query.data?.items ?? []
+  const total = query.data?.total ?? 0
+  const open = activeQuery.data?.total ?? 0
+
   const [reviewId, setReviewId] = useState<number | null>(null)
   const [resolveId, setResolveId] = useState<number | null>(null)
   const [resolveNote, setResolveNote] = useState('')
+  const reviewItem = rows.find((e) => e.id === reviewId)
+  const resolveItem = rows.find((e) => e.id === resolveId)
 
-  const open = items.filter((e) => e.status !== 'resolved').length
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const rows = items.filter(
-      (e) =>
-        (!q ||
-          e.ticket_number.toLowerCase().includes(q) ||
-          e.reason.toLowerCase().includes(q) ||
-          (e.assigned_manager_name ?? '').toLowerCase().includes(q)) &&
-        (statusFilter === 'all' || e.status === statusFilter) &&
-        (levelFilter === 'all' || String(e.level) === levelFilter) &&
-        inDateRange(e.created_at, from, to),
-    )
-    const dir = sort.dir === 'asc' ? 1 : -1
-    return [...rows].sort((a, b) => compare(a, b, sort.key) * dir)
-  }, [items, search, statusFilter, levelFilter, from, to, sort.key, sort.dir])
-
-  const resetKey = [search, statusFilter, levelFilter, from, to, sort.key, sort.dir].join('|')
-  const { page, setPage, pageSize, setPageSize, totalPages, pageItems, total } = usePagination(filtered, resetKey)
-
-  function exportCsv() {
-    if (filtered.length === 0) {
-      info('Nothing to export', 'No escalations match the current filters.')
-      return
+  async function confirmReview() {
+    if (reviewId === null) return
+    try {
+      await review.mutateAsync(reviewId)
+      setReviewId(null)
+      info('Under Review', 'Escalation marked as in review.')
+    } catch (e) {
+      showError('Action failed', e instanceof Error ? e.message : undefined)
     }
-    downloadCsv(
-      csvFilename('escalations'),
-      ['Ticket', 'Reason', 'Level', 'Status', 'Manager', 'Created', 'Resolved'],
-      filtered.map((e) => [
-        e.ticket_number, e.reason, e.level, e.status,
-        e.assigned_manager_name ?? '', e.created_at, e.resolved_at ?? '',
-      ]),
-    )
-    success('Export Ready', `${filtered.length} escalation${filtered.length === 1 ? '' : 's'} exported.`)
   }
 
-  function markInReview(id: number) {
-    setItems((prev) => prev.map((e) => e.id === id ? { ...e, status: 'in_review' } : e))
-    setReviewId(null)
-    info('Under Review', 'Escalation marked as in review.')
+  async function confirmResolve() {
+    if (resolveId === null) return
+    try {
+      await resolve.mutateAsync({ id: resolveId, note: resolveNote })
+      setResolveId(null)
+      setResolveNote('')
+      success('Escalation Resolved', 'The note was saved and the audit log updated.')
+    } catch (e) {
+      showError('Action failed', e instanceof Error ? e.message : undefined)
+    }
   }
 
-  function markResolved() {
-    if (!resolveId) return
-    setItems((prev) => prev.map((e) =>
-      e.id === resolveId ? { ...e, status: 'resolved', resolved_at: new Date().toISOString() } : e
-    ))
-    setResolveId(null); setResolveNote('')
-    success('Escalation Resolved', 'Recorded and audit log updated.')
+  async function exportCsv() {
+    try {
+      const all = await exporter.escalations(filterParams)
+      if (all.length === 0) {
+        info('Nothing to export', 'No escalations match the current filters.')
+        return
+      }
+      downloadCsv(
+        csvFilename('escalations'),
+        ['Ticket', 'Reason', 'Level', 'Status', 'Manager', 'Created', 'Resolved', 'Resolution Note'],
+        all.map((e) => [
+          e.ticket_number, e.reason, e.level, e.status,
+          e.assigned_manager_name ?? '', e.created_at, e.resolved_at ?? '', e.resolution_note ?? '',
+        ]),
+      )
+      success('Export Ready', `${all.length} escalation${all.length === 1 ? '' : 's'} exported.`)
+    } catch (e) {
+      showError('Export failed', e instanceof Error ? e.message : undefined)
+    }
   }
-
-  const reviewItem  = items.find((e) => e.id === reviewId)
-  const resolveItem = items.find((e) => e.id === resolveId)
 
   return (
     <div>
@@ -154,13 +166,14 @@ export function Escalations() {
             value={search}
             onChange={(e) => filters.set('q', e.target.value)}
           />
-          <Select value={statusFilter} onChange={(e) => filters.set('status', e.target.value)}>
+          <Select aria-label="Filter by status" value={statusFilter} onChange={(e) => filters.set('status', e.target.value)}>
             <option value="all">All statuses</option>
+            <option value="active">Active (open or in review)</option>
             <option value="open">Open</option>
             <option value="in_review">In review</option>
             <option value="resolved">Resolved</option>
           </Select>
-          <Select value={levelFilter} onChange={(e) => filters.set('level', e.target.value)}>
+          <Select aria-label="Filter by level" value={levelFilter} onChange={(e) => filters.set('level', e.target.value)}>
             <option value="all">All levels</option>
             <option value="1">Level 1</option>
             <option value="2">Level 2</option>
@@ -185,75 +198,91 @@ export function Escalations() {
         </div>
 
         <Card>
-          <Table>
-            <Thead>
-              <tr>
-                <SortableTh {...sort.props('ticket')}>Ticket</SortableTh>
-                <Th>Reason</Th>
-                <SortableTh {...sort.props('level')}>Level</SortableTh>
-                <SortableTh {...sort.props('status')}>Status</SortableTh>
-                <SortableTh {...sort.props('manager')}>Manager</SortableTh>
-                <SortableTh {...sort.props('created_at')}>Age</SortableTh>
-                <Th>Actions</Th>
-              </tr>
-            </Thead>
-            <Tbody>
-              {pageItems.map((e) => (
-                <Tr key={e.id}>
-                  <Td>
-                    {canOpenTickets ? (
-                      <button
-                        onClick={() => navigate(`/tickets/${e.ticket_id}`)}
-                        className="font-mono text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                      >
-                        {e.ticket_number}
-                      </button>
-                    ) : (
-                      <span className="font-mono text-xs text-slate-300">{e.ticket_number}</span>
-                    )}
-                    {e.commitment_id && (
-                      <p className="text-xs text-slate-500">Commitment #{e.commitment_id}</p>
-                    )}
-                  </Td>
-                  <Td>
-                    <p className="text-slate-300 max-w-56 text-sm">{e.reason}</p>
-                    {e.unassigned_critical && (
-                      <span className="inline-flex mt-1 px-2 py-0.5 rounded text-xs font-bold bg-red-700/60 text-red-200 border border-red-500/60">
-                        UNASSIGNED_CRITICAL
-                      </span>
-                    )}
-                  </Td>
-                  <Td>
-                    <span
-                      title={`Notifies: ${levelRecipient[e.level]}`}
-                      className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${levelLabel[e.level].cls}`}
-                    >
-                      {levelLabel[e.level].label}
-                    </span>
-                  </Td>
-                  <Td>
-                    <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium capitalize ${statusVariant[e.status]}`}>
-                      {e.status.replace('_', ' ')}
-                    </span>
-                  </Td>
-                  <Td><p className="text-slate-300">{e.assigned_manager_name ?? '—'}</p></Td>
-                  <Td><span className="text-xs text-slate-400">{formatTimeAgo(e.created_at)}</span></Td>
-                  <Td>
-                    <div className="flex gap-2">
-                      {e.status === 'open' && (
-                        <Button requires="escalation.update" size="sm" variant="secondary" onClick={() => setReviewId(e.id)}>Review</Button>
-                      )}
-                      {e.status !== 'resolved' && (
-                        <Button requires="escalation.update" size="sm" variant="primary" onClick={() => { setResolveId(e.id); setResolveNote('') }}>Resolve</Button>
-                      )}
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </Tbody>
-          </Table>
-          {items.length === 0 && (
-            <EmptyState icon={AlertTriangle} title="No escalations" description="All cases are within normal operating bounds." />
+          {query.isError ? (
+            <ErrorState error={query.error} onRetry={() => query.refetch()} />
+          ) : (
+            <>
+              <Table>
+                <Thead>
+                  <tr>
+                    <SortableTh {...sort.props('ticket')}>Ticket</SortableTh>
+                    <Th>Reason</Th>
+                    <SortableTh {...sort.props('level')}>Level</SortableTh>
+                    <SortableTh {...sort.props('status')}>Status</SortableTh>
+                    <SortableTh {...sort.props('manager')}>Manager</SortableTh>
+                    <SortableTh {...sort.props('created_at')}>Age</SortableTh>
+                    <Th>Actions</Th>
+                  </tr>
+                </Thead>
+                <Tbody>
+                  {query.isLoading && <SkeletonRows columns={COLUMNS} />}
+                  {rows.map((e) => (
+                    <Tr key={e.id}>
+                      <Td>
+                        {canOpenTickets ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/tickets/${e.ticket_id}`)}
+                            className="font-mono text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          >
+                            {e.ticket_number}
+                          </button>
+                        ) : (
+                          <span className="font-mono text-xs text-slate-300">{e.ticket_number}</span>
+                        )}
+                        {e.commitment_id && (
+                          <p className="text-xs text-slate-500">Commitment #{e.commitment_id}</p>
+                        )}
+                      </Td>
+                      <Td>
+                        <p className="text-slate-300 max-w-56 text-sm">{e.reason}</p>
+                        {e.resolution_note && (
+                          <p className="text-xs text-slate-500 mt-1 max-w-56">Resolution: {e.resolution_note}</p>
+                        )}
+                        {e.unassigned_critical && (
+                          <span className="inline-flex mt-1 px-2 py-0.5 rounded text-xs font-bold bg-red-700/60 text-red-200 border border-red-500/60">
+                            UNASSIGNED_CRITICAL
+                          </span>
+                        )}
+                      </Td>
+                      <Td>
+                        <span
+                          title={`Notifies: ${levelRecipient[e.level]}`}
+                          className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${levelLabel[e.level].cls}`}
+                        >
+                          {levelLabel[e.level].label}
+                        </span>
+                      </Td>
+                      <Td>
+                        <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium capitalize ${statusVariant[e.status]}`}>
+                          {e.status.replace('_', ' ')}
+                        </span>
+                      </Td>
+                      <Td><p className="text-slate-300">{e.assigned_manager_name ?? '—'}</p></Td>
+                      <Td><span className="text-xs text-slate-400">{formatTimeAgo(e.created_at)}</span></Td>
+                      <Td>
+                        <div className="flex gap-2">
+                          {e.status === 'open' && (
+                            <Button requires="escalation.update" size="sm" variant="secondary" onClick={() => setReviewId(e.id)}>Review</Button>
+                          )}
+                          {e.status !== 'resolved' && (
+                            <Button requires="escalation.update" size="sm" variant="primary" onClick={() => { setResolveId(e.id); setResolveNote('') }}>Resolve</Button>
+                          )}
+                        </div>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+              {!query.isLoading && total === 0 && (
+                <EmptyState
+                  icon={AlertTriangle}
+                  title={filters.hasAny ? 'No escalations match' : 'No escalations'}
+                  description={filters.hasAny ? 'Try changing or clearing the filters.' : 'All cases are within normal operating bounds.'}
+                />
+              )}
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </>
           )}
         </Card>
       </div>
@@ -264,8 +293,8 @@ export function Escalations() {
           {reviewItem && <p className="text-sm text-slate-300">{reviewItem.reason}</p>}
           <p className="text-xs text-slate-400">This confirms you are actively reviewing the escalation. Status will change to "In Review".</p>
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setReviewId(null)}>Cancel</Button>
-            <Button variant="primary" onClick={() => reviewId && markInReview(reviewId)}>Confirm Review</Button>
+            <Button variant="ghost" onClick={() => setReviewId(null)} disabled={review.isPending}>Cancel</Button>
+            <Button variant="primary" onClick={confirmReview} loading={review.isPending}>Confirm Review</Button>
           </div>
         </div>
       </Modal>
@@ -280,9 +309,10 @@ export function Escalations() {
             value={resolveNote}
             onChange={(e) => setResolveNote(e.target.value)}
           />
+          <p className="text-xs text-slate-500">Resolving an escalation does not close the ticket.</p>
           <div className="flex gap-2 justify-end pt-1">
-            <Button variant="ghost" onClick={() => setResolveId(null)}>Cancel</Button>
-            <Button variant="primary" onClick={markResolved}>Mark Resolved</Button>
+            <Button variant="ghost" onClick={() => setResolveId(null)} disabled={resolve.isPending}>Cancel</Button>
+            <Button variant="primary" onClick={confirmResolve} loading={resolve.isPending}>Mark Resolved</Button>
           </div>
         </div>
       </Modal>

@@ -8,6 +8,7 @@ import { NotFound } from '@/pages/NotFound'
 // Pages are loaded on demand to keep the first download small.
 const Dashboard = lazy(() => import('@/pages/Dashboard').then((m) => ({ default: m.Dashboard })))
 const Calls = lazy(() => import('@/pages/Calls').then((m) => ({ default: m.Calls })))
+const Recovery = lazy(() => import('@/pages/Recovery').then((m) => ({ default: m.Recovery })))
 const Tickets = lazy(() => import('@/pages/Tickets').then((m) => ({ default: m.Tickets })))
 const TicketDetail = lazy(() => import('@/pages/TicketDetail').then((m) => ({ default: m.TicketDetail })))
 const Commitments = lazy(() => import('@/pages/Commitments').then((m) => ({ default: m.Commitments })))
@@ -42,6 +43,7 @@ export default function App() {
         >
           <Route index element={<Dashboard />} />
           <Route path="calls" element={<RoleGuard path="/calls"><Calls /></RoleGuard>} />
+          <Route path="recovery" element={<RoleGuard path="/recovery"><Recovery /></RoleGuard>} />
           <Route path="tickets" element={<RoleGuard path="/tickets"><Tickets /></RoleGuard>} />
           <Route path="tickets/:id" element={<RoleGuard path="/tickets"><TicketDetail /></RoleGuard>} />
           <Route path="commitments" element={<RoleGuard path="/commitments"><Commitments /></RoleGuard>} />

@@ -1,23 +1,27 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 
 export const PAGE_SIZES = [10, 25, 50, 100]
 
-export function usePagination<T>(items: T[], resetKey: string, initialSize = 10) {
+/**
+ * Page number and page size for a server-paginated list.
+ * The page returns to 1 whenever `resetKey` changes (filters or sort), and when the page size changes.
+ */
+export function usePageState(resetKey: string, initialSize = 10) {
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(initialSize)
+  const [pageSize, setPageSizeState] = useState(initialSize)
+  const [seenKey, setSeenKey] = useState(resetKey)
 
-  // Go back to page 1 whenever the filters or sort change.
-  useEffect(() => {
+  // Adjusting state while rendering (React's documented pattern for derived resets) avoids a request
+  // for a page number that no longer exists.
+  if (seenKey !== resetKey) {
+    setSeenKey(resetKey)
     setPage(1)
-  }, [resetKey, pageSize])
+  }
 
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize))
-  const safePage = Math.min(page, totalPages)
+  function setPageSize(size: number) {
+    setPageSizeState(size)
+    setPage(1)
+  }
 
-  const pageItems = useMemo(
-    () => items.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [items, safePage, pageSize],
-  )
-
-  return { page: safePage, setPage, pageSize, setPageSize, totalPages, pageItems, total: items.length }
+  return { page, setPage, pageSize, setPageSize }
 }

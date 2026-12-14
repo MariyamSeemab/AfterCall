@@ -87,11 +87,15 @@ export function Login() {
           <form onSubmit={handleLogin} className="space-y-5">
             {/* Email */}
             <div>
-              <label className="block text-sm font-medium text-slate-200 mb-2">
+              <label htmlFor="login-email" className="block text-sm font-medium text-slate-200 mb-2">
                 Email Address
               </label>
               <input
+                id="login-email"
                 type="email"
+                autoComplete="username"
+                aria-invalid={errors.email ? true : undefined}
+                aria-describedby={errors.email ? 'login-email-error' : undefined}
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value)
@@ -109,7 +113,7 @@ export function Login() {
                 )}
               />
               {errors.email && (
-                <p className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
+                <p id="login-email-error" role="alert" className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
                   <AlertCircle className="h-3.5 w-3.5" />
                   {errors.email}
                 </p>
@@ -118,11 +122,15 @@ export function Login() {
 
             {/* Password */}
             <div>
-              <label className="block text-sm font-medium text-slate-200 mb-2">
+              <label htmlFor="login-password" className="block text-sm font-medium text-slate-200 mb-2">
                 Password
               </label>
               <input
+                id="login-password"
                 type="password"
+                autoComplete="current-password"
+                aria-invalid={errors.password ? true : undefined}
+                aria-describedby={errors.password ? 'login-password-error' : undefined}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value)
@@ -140,7 +148,7 @@ export function Login() {
                 )}
               />
               {errors.password && (
-                <p className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
+                <p id="login-password-error" role="alert" className="mt-1.5 text-xs text-red-400 flex items-center gap-1">
                   <AlertCircle className="h-3.5 w-3.5" />
                   {errors.password}
                 </p>

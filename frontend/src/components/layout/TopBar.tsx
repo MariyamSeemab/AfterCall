@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, X, CheckCheck, AlertTriangle, ArrowUpCircle, Clock, Info, Moon, Sun, LogOut, User } from 'lucide-react'
+import { Bell, X, CheckCheck, AlertTriangle, ArrowUpCircle, Clock, Info, Menu, Moon, Sun, LogOut, User } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useNotifications } from '@/context/NotificationContext'
 import { useTheme } from '@/context/ThemeContext'
@@ -8,6 +8,8 @@ import { useAuth } from '@/context/AuthContext'
 import { formatTimeAgo } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 import { GlobalSearch } from '@/components/layout/GlobalSearch'
+import { AiAgentStatus } from '@/components/layout/AiAgentStatus'
+import { useNav } from '@/components/layout/NavContext'
 import type { Notification } from '@/context/NotificationContext'
 
 type TopBarProps = {
@@ -34,6 +36,7 @@ export function TopBar({ title, subtitle }: TopBarProps) {
   const { notifications, unreadCount, markRead, markAllRead, dismiss } = useNotifications()
   const { theme, toggle: toggleTheme } = useTheme()
   const { user, logout } = useAuth()
+  const { openNav } = useNav()
   const [panelOpen, setPanelOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const bellRef = useRef<HTMLButtonElement>(null)
@@ -79,8 +82,20 @@ export function TopBar({ title, subtitle }: TopBarProps) {
         setUserMenuOpen(false)
       }
     }
+    // Escape closes the open panel and hands focus back to the button that opened it.
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (panelOpen) bellRef.current?.focus()
+      else userButtonRef.current?.focus()
+      setPanelOpen(false)
+      setUserMenuOpen(false)
+    }
     document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', handler)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [panelOpen, userMenuOpen])
 
   function handleNotifClick(n: Notification) {
@@ -98,16 +113,28 @@ export function TopBar({ title, subtitle }: TopBarProps) {
   return (
     <>
       <header className={cn(
-        'ac-topbar flex items-center justify-between px-6 py-4 border-b sticky top-0 z-10',
+        'ac-topbar flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b sticky top-0 z-10',
         'bg-slate-950/90 border-slate-800 backdrop-blur',
       )}>
-        <div>
-          <h1 className="text-lg font-semibold text-slate-100 dark-text">{title}</h1>
-          {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+        <div className="flex items-center gap-3 min-w-0">
+          {/* The sidebar is a drawer on narrow screens, opened from here */}
+          <button
+            type="button"
+            onClick={openNav}
+            aria-label="Open navigation"
+            className="lg:hidden p-2 -ml-2 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors shrink-0"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold text-slate-100 dark-text truncate">{title}</h1>
+            {subtitle && <p className="text-xs text-slate-500 mt-0.5 truncate hidden sm:block">{subtitle}</p>}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <GlobalSearch />
+          <AiAgentStatus />
 
           {/* Bell */}
           <button
@@ -119,7 +146,9 @@ export function TopBar({ title, subtitle }: TopBarProps) {
               'text-slate-400 hover:bg-slate-800 hover:text-slate-200',
               panelOpen && 'bg-slate-800 text-slate-200',
             )}
-            aria-label="Notifications"
+            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            aria-expanded={panelOpen}
+            aria-haspopup="dialog"
           >
             <Bell className="h-4 w-4" />
             {unreadCount > 0 && (
@@ -155,6 +184,8 @@ export function TopBar({ title, subtitle }: TopBarProps) {
               userMenuOpen && 'bg-slate-800 text-slate-200',
             )}
             aria-label="User menu"
+            aria-expanded={userMenuOpen}
+            aria-haspopup="menu"
           >
             <div className="h-6 w-6 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
               {user?.name?.charAt(0).toUpperCase() ?? 'U'}
@@ -168,8 +199,10 @@ export function TopBar({ title, subtitle }: TopBarProps) {
       {panelOpen && createPortal(
         <div
           ref={panelRef}
+          role="dialog"
+          aria-label="Notifications"
           style={{ top: panelPos.top, right: panelPos.right }}
-          className="fixed z-50 w-80 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl shadow-black/50 overflow-hidden"
+          className="fixed z-50 w-80 max-w-[calc(100vw-1rem)] bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl shadow-black/50 overflow-hidden"
         >
           {/* Panel header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
@@ -197,6 +230,7 @@ export function TopBar({ title, subtitle }: TopBarProps) {
               <button
                 type="button"
                 onClick={() => setPanelOpen(false)}
+                aria-label="Close notifications"
                 className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors"
               >
                 <X className="h-3.5 w-3.5" />
@@ -220,33 +254,35 @@ export function TopBar({ title, subtitle }: TopBarProps) {
                   <li
                     key={n.id}
                     className={cn(
-                      'relative flex items-start gap-3 px-4 py-3 cursor-pointer transition-colors',
+                      'relative flex items-start gap-1 pr-3 transition-colors',
                       'border-l-2',
                       notifBorder[n.type],
                       n.read
                         ? 'opacity-60 hover:bg-slate-800/30'
                         : 'bg-slate-800/40 hover:bg-slate-800/70',
                     )}
-                    onClick={() => handleNotifClick(n)}
                   >
-                    {notifIcon[n.type]}
-                    <div className="flex-1 min-w-0">
-                      <p className={cn('text-xs font-semibold', n.read ? 'text-slate-400' : 'text-slate-100')}>
-                        {n.title}
-                      </p>
-                      <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{n.message}</p>
-                      <p className="text-xs text-slate-600 mt-1">{formatTimeAgo(n.time)}</p>
-                    </div>
-                    {/* Unread dot */}
-                    {!n.read && (
-                      <span className="h-2 w-2 rounded-full bg-blue-500 shrink-0 mt-1" />
-                    )}
-                    {/* Dismiss */}
+                    {/* The notification itself is one button, so it works from the keyboard */}
                     <button
                       type="button"
-                      onClick={(e) => { e.stopPropagation(); dismiss(n.id) }}
-                      className="shrink-0 p-0.5 rounded text-slate-600 hover:text-slate-300 transition-colors"
-                      title="Dismiss"
+                      onClick={() => handleNotifClick(n)}
+                      className="flex-1 min-w-0 flex items-start gap-3 pl-4 py-3 text-left"
+                    >
+                      {notifIcon[n.type]}
+                      <span className="flex-1 min-w-0">
+                        <span className={cn('block text-xs font-semibold', n.read ? 'text-slate-400' : 'text-slate-100')}>
+                          {n.read ? '' : <span className="sr-only">Unread: </span>}{n.title}
+                        </span>
+                        <span className="block text-xs text-slate-400 mt-0.5 leading-relaxed">{n.message}</span>
+                        <span className="block text-xs text-slate-600 mt-1">{formatTimeAgo(n.time)}</span>
+                      </span>
+                      {!n.read && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-blue-500 shrink-0 mt-1" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dismiss(n.id)}
+                      aria-label={`Dismiss: ${n.title}`}
+                      className="shrink-0 mt-3 p-0.5 rounded text-slate-600 hover:text-slate-300 transition-colors"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -263,6 +299,8 @@ export function TopBar({ title, subtitle }: TopBarProps) {
       {userMenuOpen && createPortal(
         <div
           ref={userMenuRef}
+          role="menu"
+          aria-label="User menu"
           style={{ top: userMenuPos.top, right: userMenuPos.right }}
           className="fixed z-50 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50 overflow-hidden"
         >
@@ -275,9 +313,10 @@ export function TopBar({ title, subtitle }: TopBarProps) {
 
           {/* Menu items */}
           <ul className="py-2">
-            <li>
+            <li role="none">
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   navigate('/profile')
                   setUserMenuOpen(false)
@@ -288,9 +327,10 @@ export function TopBar({ title, subtitle }: TopBarProps) {
                 My Profile
               </button>
             </li>
-            <li className="border-t border-slate-800">
+            <li role="none" className="border-t border-slate-800">
               <button
                 type="button"
+                role="menuitem"
                 onClick={handleLogout}
                 className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-400 hover:text-red-300 hover:bg-red-900/20 transition-colors"
               >

@@ -14,6 +14,8 @@ import type {
   DashboardSummary,
   AuditLogEntry,
   FollowUpAttempt,
+  CallTranscript,
+  RecoveryQueueItem,
 } from '../types'
 
 export const DEMO_LABEL = '⚠ Demo data – simulated for hackathon purposes'
@@ -54,6 +56,7 @@ export const mockCalls: Call[] = [
     id: 3, business_id: 1, customer_id: 3,
     customer_name: 'Arjun Nair', customer_phone: '+919898765432',
     provider_call_sid: 'CA_demo_003',
+    handled_by: 'human',
     direction: 'inbound', outcome: 'answered',
     started_at: new Date(Date.now() - 10_800_000).toISOString(),
     ended_at: new Date(Date.now() - 10_500_000).toISOString(),
@@ -63,6 +66,7 @@ export const mockCalls: Call[] = [
     id: 4, business_id: 1, customer_id: 1,
     customer_name: 'Rahul Sharma', customer_phone: '+919876543210',
     provider_call_sid: 'CA_demo_004',
+    handled_by: 'ai_agent',
     direction: 'outbound', outcome: 'answered',
     started_at: new Date(Date.now() - 3_300_000).toISOString(),
     ended_at: new Date(Date.now() - 3_120_000).toISOString(),
@@ -75,6 +79,7 @@ export const mockTickets: Ticket[] = [
     id: 1, business_id: 1, customer_id: 1,
     customer_name: 'Rahul Sharma', customer_phone: '+919876543210',
     ticket_number: 'AC-1024',
+    source: 'ai_agent',
     category: 'Software Support', subcategory: 'OS Startup',
     priority: 'normal',
     summary: 'Laptop stuck on loading screen after OS update',
@@ -89,6 +94,7 @@ export const mockTickets: Ticket[] = [
     id: 2, business_id: 1, customer_id: 2,
     customer_name: 'Priya Mehta', customer_phone: '+919812345678',
     ticket_number: 'AC-1025',
+    source: 'manual',
     category: 'Hardware Support', subcategory: 'Printer',
     priority: 'high',
     summary: 'Office printer not detected after driver reinstall',
@@ -103,6 +109,7 @@ export const mockTickets: Ticket[] = [
     id: 3, business_id: 1, customer_id: 3,
     customer_name: 'Arjun Nair', customer_phone: '+919898765432',
     ticket_number: 'AC-1023',
+    source: 'manual',
     category: 'Software Support', subcategory: 'Virus Removal',
     priority: 'urgent',
     summary: 'Suspected ransomware infection – files encrypted',
@@ -117,6 +124,7 @@ export const mockTickets: Ticket[] = [
     id: 4, business_id: 1, customer_id: 2,
     customer_name: 'Priya Mehta', customer_phone: '+919812345678',
     ticket_number: 'AC-1022',
+    source: 'manual',
     category: 'General Support', subcategory: null,
     priority: 'low',
     summary: 'Password reset for work laptop',
@@ -266,3 +274,49 @@ export const mockDashboardSummary: DashboardSummary = {
     { category: 'Data Recovery', count: 2 },
   ],
 }
+
+/** One recorded AI conversation: the callback to Rahul Sharma that created ticket AC-1024. */
+export const mockTranscripts: CallTranscript[] = [
+  {
+    call_id: 4,
+    language: 'en',
+    summary:
+      'Laptop stuck on the loading screen after an OS update; restarted twice without success. ' +
+      'Ticket AC-1024 created for software support and a callback within one hour was promised.',
+    turns: [
+      { speaker: 'ai', at: new Date(Date.now() - 3_295_000).toISOString(), text: 'Hello, this is ABC Computer Care returning your call. Am I speaking with Rahul Sharma?' },
+      { speaker: 'customer', at: new Date(Date.now() - 3_285_000).toISOString(), text: 'Yes, this is Rahul.' },
+      { speaker: 'ai', at: new Date(Date.now() - 3_280_000).toISOString(), text: 'Sorry we missed your call earlier. How can we help you today?' },
+      { speaker: 'customer', at: new Date(Date.now() - 3_260_000).toISOString(), text: 'My laptop is stuck on the loading screen after a Windows update.' },
+      { speaker: 'ai', at: new Date(Date.now() - 3_245_000).toISOString(), text: "I'm sorry about that. Is there an error message, or only a spinning circle?" },
+      { speaker: 'customer', at: new Date(Date.now() - 3_225_000).toISOString(), text: "Just the spinning circle. I've restarted it twice." },
+      { speaker: 'ai', at: new Date(Date.now() - 3_200_000).toISOString(), text: "Thank you. I've created ticket AC-1024 for software support. Vikram Singh will call you back within an hour." },
+      { speaker: 'customer', at: new Date(Date.now() - 3_180_000).toISOString(), text: 'Okay, thank you.' },
+    ],
+  },
+]
+
+/** Callbacks the AI agent placed or has scheduled. */
+export const mockRecoveryAttempts: RecoveryQueueItem[] = [
+  {
+    id: 1, call_id: 1, attempt_number: 1,
+    scheduled_at: new Date(Date.now() - 3_420_000).toISOString(),
+    status: 'answered',
+    customer_name: 'Rahul Sharma', customer_phone: '+919876543210',
+    missed_at: new Date(Date.now() - 3_600_000).toISOString(), ticket_id: 1,
+  },
+  {
+    id: 2, call_id: 2, attempt_number: 1,
+    scheduled_at: new Date(Date.now() - 6_900_000).toISOString(),
+    status: 'no_answer',
+    customer_name: 'Priya Mehta', customer_phone: '+919812345678',
+    missed_at: new Date(Date.now() - 7_200_000).toISOString(), ticket_id: 2,
+  },
+  {
+    id: 3, call_id: 2, attempt_number: 2,
+    scheduled_at: new Date(Date.now() + 1_200_000).toISOString(),
+    status: 'pending',
+    customer_name: 'Priya Mehta', customer_phone: '+919812345678',
+    missed_at: new Date(Date.now() - 7_200_000).toISOString(), ticket_id: 2,
+  },
+]

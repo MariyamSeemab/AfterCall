@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { ScrollText, User, Bot, Settings, Download } from 'lucide-react'
 import { TopBar } from '@/components/layout/TopBar'
 import { Card } from '@/components/ui/Card'
@@ -7,12 +6,15 @@ import { Table, Thead, Th, SortableTh, Tbody, Tr, Td } from '@/components/ui/Tab
 import { Input, Select } from '@/components/ui/Input'
 import { Pagination } from '@/components/ui/Pagination'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { ErrorState } from '@/components/ui/ErrorState'
+import { SkeletonRows } from '@/components/ui/Skeleton'
 import { useToast } from '@/components/ui/Toast'
-import { mockAuditLog } from '@/lib/mockData'
+import { useAuditLog, useExport } from '@/lib/data/hooks'
+import type { AuditQuery } from '@/lib/data/types'
 import { formatDateTime } from '@/lib/utils'
 import { downloadCsv, csvFilename } from '@/lib/csv'
-import { usePagination } from '@/lib/usePagination'
-import { useUrlFilters, useSort, inDateRange } from '@/lib/listState'
+import { usePageState } from '@/lib/usePagination'
+import { useSort, useUrlFilters } from '@/lib/listState'
 
 const actorIcon = {
   user: <User className="h-3.5 w-3.5 text-slate-400" />,
@@ -20,20 +22,15 @@ const actorIcon = {
   ai_agent: <Bot className="h-3.5 w-3.5 text-blue-400" />,
 }
 
-type Entry = (typeof mockAuditLog)[number]
 type SortKey = 'created_at' | 'actor' | 'action' | 'entity'
 
-function compare(a: Entry, b: Entry, key: SortKey): number {
-  switch (key) {
-    case 'actor':      return a.actor_name.localeCompare(b.actor_name)
-    case 'action':     return a.action.localeCompare(b.action)
-    case 'entity':     return a.entity_type.localeCompare(b.entity_type)
-    case 'created_at': return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-  }
-}
+const ENTITY_TYPES = ['ai_agent', 'call', 'commitment', 'employee', 'escalation', 'settings', 'ticket']
+const COLUMNS = 5
 
 export function AuditLog() {
-  const { success, info } = useToast()
+  const { success, info, error: showError } = useToast()
+  const exporter = useExport()
+
   const filters = useUrlFilters()
   const sort = useSort<SortKey>('created_at', 'desc', ['created_at'])
   const search = filters.get('q')
@@ -42,45 +39,42 @@ export function AuditLog() {
   const from = filters.get('from')
   const to = filters.get('to')
 
-  const entityTypes = useMemo(
-    () => Array.from(new Set(mockAuditLog.map((e) => e.entity_type))).sort(),
-    [],
-  )
+  const filterKey = [search, actorType, entityType, from, to, sort.key, sort.dir].join('|')
+  const { page, setPage, pageSize, setPageSize } = usePageState(filterKey, 25)
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const rows = mockAuditLog.filter(
-      (e) =>
-        (!q ||
-          e.actor_name.toLowerCase().includes(q) ||
-          e.action.toLowerCase().includes(q) ||
-          `${e.entity_type} ${e.entity_id}`.toLowerCase().includes(q) ||
-          JSON.stringify(e.metadata).toLowerCase().includes(q)) &&
-        (actorType === 'all' || e.actor_type === actorType) &&
-        (entityType === 'all' || e.entity_type === entityType) &&
-        inDateRange(e.created_at, from, to),
-    )
-    const dir = sort.dir === 'asc' ? 1 : -1
-    return [...rows].sort((a, b) => compare(a, b, sort.key) * dir)
-  }, [search, actorType, entityType, from, to, sort.key, sort.dir])
+  const filterParams: Omit<AuditQuery, 'page' | 'page_size'> = {
+    q: search || undefined,
+    actor: actorType === 'all' ? undefined : actorType,
+    entity: entityType === 'all' ? undefined : entityType,
+    from: from || undefined,
+    to: to || undefined,
+    sort: sort.key,
+    order: sort.dir,
+  }
 
-  const resetKey = [search, actorType, entityType, from, to, sort.key, sort.dir].join('|')
-  const { page, setPage, pageSize, setPageSize, totalPages, pageItems, total } = usePagination(filtered, resetKey, 25)
+  const query = useAuditLog({ ...filterParams, page, page_size: pageSize })
+  const rows = query.data?.items ?? []
+  const total = query.data?.total ?? 0
 
-  function exportCsv() {
-    if (filtered.length === 0) {
-      info('Nothing to export', 'No audit entries match the current filters.')
-      return
+  async function exportCsv() {
+    try {
+      const all = await exporter.audit(filterParams)
+      if (all.length === 0) {
+        info('Nothing to export', 'No audit entries match the current filters.')
+        return
+      }
+      downloadCsv(
+        csvFilename('audit-log'),
+        ['Time', 'Actor Type', 'Actor', 'Action', 'Entity Type', 'Entity ID', 'Metadata'],
+        all.map((e) => [
+          e.created_at, e.actor_type, e.actor_name, e.action,
+          e.entity_type, e.entity_id, JSON.stringify(e.metadata),
+        ]),
+      )
+      success('Export Ready', `${all.length} entr${all.length === 1 ? 'y' : 'ies'} exported.`)
+    } catch (e) {
+      showError('Export failed', e instanceof Error ? e.message : undefined)
     }
-    downloadCsv(
-      csvFilename('audit-log'),
-      ['Time', 'Actor Type', 'Actor', 'Action', 'Entity Type', 'Entity ID', 'Metadata'],
-      filtered.map((e) => [
-        e.created_at, e.actor_type, e.actor_name, e.action,
-        e.entity_type, e.entity_id, JSON.stringify(e.metadata),
-      ]),
-    )
-    success('Export Ready', `${filtered.length} entr${filtered.length === 1 ? 'y' : 'ies'} exported.`)
   }
 
   return (
@@ -94,15 +88,15 @@ export function AuditLog() {
             value={search}
             onChange={(e) => filters.set('q', e.target.value)}
           />
-          <Select value={actorType} onChange={(e) => filters.set('actor', e.target.value)}>
+          <Select aria-label="Filter by actor type" value={actorType} onChange={(e) => filters.set('actor', e.target.value)}>
             <option value="all">All actors</option>
             <option value="user">User</option>
             <option value="system">System</option>
             <option value="ai_agent">AI agent</option>
           </Select>
-          <Select value={entityType} onChange={(e) => filters.set('entity', e.target.value)}>
+          <Select aria-label="Filter by entity type" value={entityType} onChange={(e) => filters.set('entity', e.target.value)}>
             <option value="all">All entities</option>
-            {entityTypes.map((t) => (
+            {ENTITY_TYPES.map((t) => (
               <option key={t} value={t} className="capitalize">{t}</option>
             ))}
           </Select>
@@ -125,60 +119,60 @@ export function AuditLog() {
         </div>
 
         <Card>
-          <Table>
-            <Thead>
-              <tr>
-                <SortableTh {...sort.props('created_at')}>Time</SortableTh>
-                <SortableTh {...sort.props('actor')}>Actor</SortableTh>
-                <SortableTh {...sort.props('action')}>Action</SortableTh>
-                <SortableTh {...sort.props('entity')}>Entity</SortableTh>
-                <Th>Metadata</Th>
-              </tr>
-            </Thead>
-            <Tbody>
-              {pageItems.map((entry) => (
-                <Tr key={entry.id}>
-                  <Td><span className="text-xs font-mono text-slate-400">{formatDateTime(entry.created_at)}</span></Td>
-                  <Td>
-                    <div className="flex items-center gap-1.5">
-                      {actorIcon[entry.actor_type]}
-                      <span className="text-sm text-slate-300">{entry.actor_name}</span>
-                    </div>
-                  </Td>
-                  <Td>
-                    <span className="font-mono text-xs text-blue-400 bg-blue-950/40 px-1.5 py-0.5 rounded">
-                      {entry.action}
-                    </span>
-                  </Td>
-                  <Td>
-                    <span className="text-xs text-slate-400 capitalize">
-                      {entry.entity_type} #{entry.entity_id}
-                    </span>
-                  </Td>
-                  <Td>
-                    <code className="text-xs text-slate-500 max-w-48 block truncate" title={JSON.stringify(entry.metadata)}>
-                      {JSON.stringify(entry.metadata)}
-                    </code>
-                  </Td>
-                </Tr>
-              ))}
-            </Tbody>
-          </Table>
-          {total === 0 && (
-            <EmptyState
-              icon={ScrollText}
-              title={mockAuditLog.length === 0 ? 'No audit entries yet' : 'No entries match'}
-              description={mockAuditLog.length === 0 ? undefined : 'Try changing or clearing the filters.'}
-            />
+          {query.isError ? (
+            <ErrorState error={query.error} onRetry={() => query.refetch()} />
+          ) : (
+            <>
+              <Table>
+                <Thead>
+                  <tr>
+                    <SortableTh {...sort.props('created_at')}>Time</SortableTh>
+                    <SortableTh {...sort.props('actor')}>Actor</SortableTh>
+                    <SortableTh {...sort.props('action')}>Action</SortableTh>
+                    <SortableTh {...sort.props('entity')}>Entity</SortableTh>
+                    <Th>Metadata</Th>
+                  </tr>
+                </Thead>
+                <Tbody>
+                  {query.isLoading && <SkeletonRows columns={COLUMNS} />}
+                  {rows.map((entry) => (
+                    <Tr key={entry.id}>
+                      <Td><span className="text-xs font-mono text-slate-400">{formatDateTime(entry.created_at)}</span></Td>
+                      <Td>
+                        <div className="flex items-center gap-1.5">
+                          {actorIcon[entry.actor_type]}
+                          <span className="text-sm text-slate-300">{entry.actor_name}</span>
+                        </div>
+                      </Td>
+                      <Td>
+                        <span className="font-mono text-xs text-blue-400 bg-blue-950/40 px-1.5 py-0.5 rounded">
+                          {entry.action}
+                        </span>
+                      </Td>
+                      <Td>
+                        <span className="text-xs text-slate-400 capitalize">
+                          {entry.entity_type} #{entry.entity_id}
+                        </span>
+                      </Td>
+                      <Td>
+                        <code className="text-xs text-slate-500 max-w-48 block truncate" title={JSON.stringify(entry.metadata)}>
+                          {JSON.stringify(entry.metadata)}
+                        </code>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+              {!query.isLoading && total === 0 && (
+                <EmptyState
+                  icon={ScrollText}
+                  title={filters.hasAny ? 'No entries match' : 'No audit entries yet'}
+                  description={filters.hasAny ? 'Try changing or clearing the filters.' : undefined}
+                />
+              )}
+              <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+            </>
           )}
-          <Pagination
-            page={page}
-            pageSize={pageSize}
-            total={total}
-            totalPages={totalPages}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
-          />
         </Card>
       </div>
     </div>

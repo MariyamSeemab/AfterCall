@@ -94,6 +94,22 @@ export type Call = {
   ended_at: string | null
   recovery_status: 'none' | 'scheduled' | 'attempted' | 'recovered' | 'failed'
   ticket_id: ID | null
+  /** Who spoke to the customer on this call. Absent for calls nobody answered. */
+  handled_by?: 'ai_agent' | 'human'
+}
+
+export type TranscriptTurn = {
+  speaker: 'ai' | 'customer'
+  text: string
+  at: string
+}
+
+/** What was said on a call handled by the AI agent, plus the AI's own summary of it. */
+export type CallTranscript = {
+  call_id: ID
+  language: string
+  summary: string
+  turns: TranscriptTurn[]
 }
 
 export type RecoveryAttempt = {
@@ -101,7 +117,16 @@ export type RecoveryAttempt = {
   call_id: ID
   attempt_number: number
   scheduled_at: string
-  status: 'pending' | 'placed' | 'answered' | 'no_answer' | 'failed'
+  status: 'pending' | 'placed' | 'answered' | 'no_answer' | 'failed' | 'cancelled'
+}
+
+/** A scheduled or past callback, with the customer details the queue page needs. */
+export type RecoveryQueueItem = RecoveryAttempt & {
+  customer_name: string
+  customer_phone: string
+  /** When the original call was missed. */
+  missed_at: string
+  ticket_id: ID | null
 }
 
 export type Ticket = {
@@ -122,6 +147,8 @@ export type Ticket = {
   updated_at: string
   commitments_count: number
   overdue_commitments_count: number
+  /** Where the ticket came from: the AI voice agent, or a person. */
+  source?: 'ai_agent' | 'manual'
 }
 
 export type TicketAssignment = {
@@ -164,6 +191,7 @@ export type Escalation = {
   resolved_at: string | null
   assigned_manager_id: ID | null
   assigned_manager_name: string | null
+  resolution_note?: string | null
   /** True when level 3 found no available owner. The escalation stays open and senior contacts are notified. */
   unassigned_critical?: boolean
 }
