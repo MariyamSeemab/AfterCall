@@ -8,6 +8,7 @@
   html {
     font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
   }
 
   /* ── Dark mode (default) ── */
@@ -19,39 +20,13 @@
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
-  /* ── Light mode overrides ── */
+  /* ── Light mode ── */
+  html.light {
+    color-scheme: light;
+  }
+
   html.light body {
     background-color: #f8fafc;
-    color: #0f172a;
-  }
-
-  /* Sidebar */
-  html.light .ac-sidebar {
-    background-color: #ffffff;
-    border-color: #e2e8f0;
-  }
-
-  /* TopBar */
-  html.light .ac-topbar {
-    background-color: rgba(255,255,255,0.85);
-    border-color: #e2e8f0;
-  }
-
-  /* Cards */
-  html.light .ac-card {
-    background-color: #ffffff;
-    border-color: #e2e8f0;
-  }
-
-  /* Tables */
-  html.light .ac-table-row:hover {
-    background-color: #f1f5f9;
-  }
-
-  /* Inputs */
-  html.light .ac-input {
-    background-color: #f8fafc;
-    border-color: #cbd5e1;
     color: #0f172a;
   }
 
@@ -62,3 +37,107 @@
   html.light ::-webkit-scrollbar-thumb { background-color: #94a3b8; }
   ::-webkit-scrollbar-thumb:hover { background-color: #64748b; }
 }
+
+/* Light mode color palette mapping - inverse of dark mode */
+/* Background colors: invert slate 50-950 */
+html.light .bg-slate-50 { background-color: #0f172a; }
+html.light .bg-slate-100 { background-color: #1e293b; }
+html.light .bg-slate-200 { background-color: #334155; }
+html.light .bg-slate-300 { background-color: #475569; }
+html.light .bg-slate-400 { background-color: #64748b; }
+html.light .bg-slate-500 { background-color: #94a3b8; }
+html.light .bg-slate-600 { background-color: #cbd5e1; }
+html.light .bg-slate-700 { background-color: #e2e8f0; }
+html.light .bg-slate-800 { background-color: #f1f5f9; }
+html.light .bg-slate-900 { background-color: #f8fafc; }
+html.light .bg-slate-950 { background-color: #ffffff; }
+
+/* Text colors: invert slate 50-950 */
+html.light .text-slate-50 { color: #0f172a; }
+html.light .text-slate-100 { color: #1e293b; }
+html.light .text-slate-200 { color: #334155; }
+html.light .text-slate-300 { color: #475569; }
+html.light .text-slate-400 { color: #64748b; }
+html.light .text-slate-500 { color: #94a3b8; }
+html.light .text-slate-600 { color: #cbd5e1; }
+html.light .text-slate-700 { color: #e2e8f0; }
+
+/* Border colors */
+html.light .border-slate-700 { border-color: #cbd5e1; }
+html.light .border-slate-800 { border-color: #e2e8f0; }
+
+/* Hover states */
+html.light .hover\:bg-slate-800:hover { background-color: #f1f5f9; }
+html.light .hover\:text-slate-200:hover { color: #334155; }
+html.light .hover\:bg-slate-700:hover { background-color: #e2e8f0; }
+
+/* Opacity variants */
+html.light .bg-slate-800\/40 { background-color: rgba(241, 245, 249, 0.4); }
+html.light .bg-slate-800\/30 { background-color: rgba(241, 245, 249, 0.3); }
+html.light .bg-slate-800\/70 { background-color: rgba(241, 245, 249, 0.7); }
+html.light .bg-slate-900\/50 { background-color: rgba(248, 250, 252, 0.5); }
+html.light .bg-slate-950\/90 { background-color: rgba(255, 255, 255, 0.9); }
+
+/* Divide (border between items) */
+html.light .divide-slate-800 { border-color: #e2e8f0; }
+html.light .divide-slate-800\/60 { border-color: rgba(226, 232, 240, 0.6); }
+
+/* Component-specific overrides */
+html.light .ac-sidebar { background-color: #ffffff; border-color: #e2e8f0; }
+html.light .ac-topbar { background-color: rgba(255, 255, 255, 0.9); border-color: #e2e8f0; }
+html.light .ac-card { background-color: #ffffff; border-color: #e2e8f0; }
+html.light .ac-table-row { background-color: transparent; }
+html.light .ac-table-row:hover { background-color: #f1f5f9; }
+html.light .ac-input { background-color: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+
+/* StatCard styling */
+html.light .bg-slate-900 { background-color: #f8fafc; }
+html.light .text-slate-400 { color: #64748b; }
+
+/* Blue accent colors */
+html.light .bg-blue-600 { background-color: #2563eb; }
+html.light .text-blue-400 { color: #3b82f6; }
+html.light .text-blue-600 { color: #2563eb; }
+html.light .border-blue-600 { border-color: #2563eb; }
+html.light .hover\:text-blue-400:hover { color: #3b82f6; }
+
+/* Red accent colors */
+html.light .bg-red-500 { background-color: #ef4444; }
+html.light .text-red-400 { color: #f87171; }
+html.light .border-red-500 { border-color: #ef4444; }
+
+/* Orange accent colors */
+html.light .bg-orange-400 { background-color: #fb923c; }
+html.light .text-orange-400 { color: #fb923c; }
+html.light .border-orange-500 { border-color: #f97316; }
+
+/* Amber accent colors */
+html.light .bg-amber-400 { background-color: #fbbf24; }
+html.light .text-amber-400 { color: #fbbf24; }
+html.light .border-amber-500 { border-color: #f59e0b; }
+
+/* Green accent colors */
+html.light .bg-green-600 { background-color: #16a34a; }
+html.light .text-green-400 { color: #4ade80; }
+html.light .border-green-600 { border-color: #16a34a; }
+
+/* Modals and overlays */
+html.light .bg-slate-900\/50 { background-color: rgba(15, 23, 42, 0.5); }
+
+/* Badges and labels */
+html.light .bg-red-500\/20 { background-color: rgba(239, 68, 68, 0.1); }
+html.light .text-red-400 { color: #ef4444; }
+
+/* StatCard variant colors - light mode */
+html.light .text-red-400 { color: #dc2626; }
+html.light .bg-red-900\/30 { background-color: rgba(239, 68, 68, 0.2); }
+
+html.light .text-amber-400 { color: #d97706; }
+html.light .bg-amber-900\/30 { background-color: rgba(217, 119, 6, 0.15); }
+
+html.light .text-emerald-400 { color: #059669; }
+html.light .bg-emerald-900\/30 { background-color: rgba(5, 150, 105, 0.15); }
+
+html.light .text-blue-400 { color: #2563eb; }
+html.light .bg-blue-900\/30 { background-color: rgba(37, 99, 235, 0.15); }
+

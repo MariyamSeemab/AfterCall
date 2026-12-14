@@ -4,6 +4,7 @@ import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card'
 import { Input, Select } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import { useToast } from '@/components/ui/Toast'
+import { mockEmployees } from '@/lib/mockData'
 
 type Days = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun'
 const ALL_DAYS: Days[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -28,6 +29,10 @@ export function Settings() {
   // Escalation policy
   const [reminderMins, setReminderMins] = useState('30')
   const [managerMins,  setManagerMins]  = useState('15')
+  const [seniorMins,   setSeniorMins]   = useState('60')
+  const seniorCandidates = mockEmployees.filter((e) => e.role !== 'employee' && e.active)
+  const [seniorOwner,  setSeniorOwner]  = useState(String(seniorCandidates[0]?.id ?? ''))
+  const [opsHead,      setOpsHead]      = useState(String(seniorCandidates[0]?.id ?? ''))
 
   function toggleDay(d: Days) {
     setActiveDays((prev) =>
@@ -139,21 +144,81 @@ export function Settings() {
         <Card>
           <CardHeader><CardTitle>Escalation Policy</CardTitle></CardHeader>
           <CardBody className="space-y-4">
-            <Input
-              label="Reminder before due time (minutes)"
-              type="number"
-              min={5}
-              value={reminderMins}
-              onChange={(e) => setReminderMins(e.target.value)}
-            />
-            <Input
-              label="Notify manager after overdue (minutes)"
-              type="number"
-              min={1}
-              value={managerMins}
-              onChange={(e) => setManagerMins(e.target.value)}
-            />
-            <Button onClick={() => success('Escalation Policy Saved', `Reminder at ${reminderMins} min, manager at ${managerMins} min overdue.`)}>
+            <div className="rounded-lg border border-slate-800 p-3 space-y-3">
+              <p className="text-xs font-semibold text-slate-300">Level 1: assigned agent</p>
+              <Input
+                label="Reminder before due time (minutes)"
+                type="number"
+                min={5}
+                value={reminderMins}
+                onChange={(e) => setReminderMins(e.target.value)}
+              />
+              <p className="text-xs text-slate-500">
+                Also sent when the callback is missed or the ticket becomes overdue.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-800 p-3 space-y-3">
+              <p className="text-xs font-semibold text-slate-300">Level 2: support manager</p>
+              <Input
+                label="Notify manager after overdue (minutes)"
+                type="number"
+                min={1}
+                value={managerMins}
+                onChange={(e) => setManagerMins(e.target.value)}
+              />
+              <p className="text-xs text-slate-500">
+                Also triggered when the agent cannot resolve the issue in time or the customer complains again.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-800 p-3 space-y-3">
+              <p className="text-xs font-semibold text-slate-300">Level 3: senior support manager / operations head</p>
+              <Input
+                label="Escalate to senior management if Level 2 is unresolved after (minutes)"
+                type="number"
+                min={1}
+                value={seniorMins}
+                onChange={(e) => setSeniorMins(e.target.value)}
+              />
+              <Select
+                label="Level 3 escalation owner"
+                value={seniorOwner}
+                onChange={(e) => setSeniorOwner(e.target.value)}
+              >
+                {seniorCandidates.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name} ({e.role})</option>
+                ))}
+              </Select>
+              <Select
+                label="Operations head (fallback if the owner is unavailable)"
+                value={opsHead}
+                onChange={(e) => setOpsHead(e.target.value)}
+              >
+                {seniorCandidates.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name} ({e.role})</option>
+                ))}
+              </Select>
+              <p className="text-xs text-slate-500">
+                If the owner is inactive or unavailable, Level 3 goes to the operations head, then to an active
+                system admin. If nobody is available, the escalation stays open as UNASSIGNED_CRITICAL and every
+                configured senior contact is notified. Each fallback is logged, and an escalation is never dropped.
+              </p>
+              <p className="text-xs text-slate-500">
+                Level 3 raises the ticket to high priority and alerts the owner with the full history.
+                Escalated tickets are never closed automatically; they stay open until the customer confirms.
+              </p>
+            </div>
+
+            <Button
+              onClick={() => {
+                const owner = mockEmployees.find((e) => String(e.id) === seniorOwner)?.name ?? 'owner'
+                success(
+                  'Escalation Policy Saved',
+                  `Reminder ${reminderMins} min before due, manager ${managerMins} min overdue, ${owner} after ${seniorMins} min.`,
+                )
+              }}
+            >
               Save Policy
             </Button>
           </CardBody>

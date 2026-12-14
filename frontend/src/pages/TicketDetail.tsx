@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { Select, Input } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
+import { useAuth } from '@/context/AuthContext'
+import { canViewTicket } from '@/lib/permissions'
 import { mockTickets, mockCommitments, mockAuditLog, mockEmployees } from '@/lib/mockData'
 import { formatDateTime, formatTimeAgo, maskPhone } from '@/lib/utils'
 import type { TicketStatus, Commitment, CommitmentType } from '@/types'
@@ -21,7 +23,9 @@ const STATUS_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
   in_progress:                                ['waiting_for_customer', 'resolved_pending_customer_confirmation', 'escalated'],
   waiting_for_customer:                       ['in_progress', 'escalated'],
   escalated:                                  ['in_progress', 'resolved_pending_customer_confirmation'],
-  resolved_pending_customer_confirmation:     ['customer_confirmed', 'reopened'],
+  // 'customer_confirmed' is deliberately absent: only the customer's explicit reply can set it,
+  // recorded by the backend with a timestamp and message reference. Employees cannot do it by hand.
+  resolved_pending_customer_confirmation:     ['reopened'],
   customer_confirmed:                         ['closed'],
   reopened:                                   ['in_progress', 'escalated'],
   closed:                                     [],
@@ -40,7 +44,10 @@ export function TicketDetail() {
   const navigate = useNavigate()
   const { success, warning, info } = useToast()
 
-  const baseTicket = mockTickets.find((t) => t.id === Number(id))
+  const { user } = useAuth()
+  const foundTicket = mockTickets.find((t) => t.id === Number(id))
+  // An agent opening someone else's ticket gets the same "not found" view as a missing ticket.
+  const baseTicket = foundTicket && canViewTicket(user, foundTicket) ? foundTicket : undefined
 
   // Local mutable state for demo
   const [status, setStatus]           = useState<TicketStatus>(baseTicket?.status ?? 'new')
@@ -103,8 +110,6 @@ export function TicketDetail() {
       success('Marked as Resolved', 'SMS confirmation request will be sent to the customer.')
     } else if (pendingStatus === 'escalated') {
       warning('Ticket Escalated', 'Supervisor has been notified.')
-    } else if (pendingStatus === 'customer_confirmed') {
-      success('Customer Confirmed Resolution', 'Ticket is now fully resolved.')
     } else {
       info('Status Updated', `Ticket moved to "${STATUS_LABEL[pendingStatus] ?? pendingStatus}".`)
     }
@@ -174,11 +179,11 @@ export function TicketDetail() {
                   <PriorityBadge priority={ticket.priority} />
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <Button size="sm" variant="secondary" onClick={() => { setPendingAssignee(String(assigneeId ?? '')); setReassignModalOpen(true) }}>
+                  <Button requires="ticket.reassign" size="sm" variant="secondary" onClick={() => { setPendingAssignee(String(assigneeId ?? '')); setReassignModalOpen(true) }}>
                     Reassign
                   </Button>
                   <Button
-                    size="sm" variant="primary"
+                    requires="ticket.update" size="sm" variant="primary"
                     disabled={transitions.length === 0}
                     onClick={() => { setPendingStatus(transitions[0]); setStatusModalOpen(true) }}
                   >
@@ -219,8 +224,18 @@ export function TicketDetail() {
                 <div>
                   <p className="text-sm font-medium text-amber-300">Awaiting Customer Confirmation</p>
                   <p className="text-xs text-amber-500 mt-1">
-                    Confirmation SMS sent. This ticket remains open until the customer replies YES. A NO reply will reopen the ticket.
+                    Confirmation request sent. Only the customer's explicit YES can confirm the resolution, and it cannot be
+                    marked confirmed by staff. A NO reply reopens the ticket. If the customer does not reply, the ticket stays here.
                   </p>
+                  <Button
+                    requires="ticket.update" size="sm" variant="outline" className="mt-3"
+                    onClick={() => {
+                      addActivity('confirmation_request_resent')
+                      info('Confirmation Request Resent', `A new request was sent to ${ticket.customer_name}.`)
+                    }}
+                  >
+                    Resend confirmation request
+                  </Button>
                 </div>
               </div>
             )}
@@ -229,7 +244,7 @@ export function TicketDetail() {
             <Card>
               <CardHeader>
                 <CardTitle>Commitments ({commitments.length})</CardTitle>
-                <Button size="sm" variant="outline" onClick={() => setCommitmentModalOpen(true)}>
+                <Button requires="commitment.update" size="sm" variant="outline" onClick={() => setCommitmentModalOpen(true)}>
                   <Plus className="h-3.5 w-3.5" /> Add Commitment
                 </Button>
               </CardHeader>
@@ -252,7 +267,7 @@ export function TicketDetail() {
                           </div>
                         </div>
                         {(c.status === 'pending' || c.status === 'in_progress' || c.status === 'overdue') && (
-                          <Button size="sm" variant="secondary" onClick={() => completeCommitment(c.id)}>
+                          <Button requires="commitment.update" size="sm" variant="secondary" onClick={() => completeCommitment(c.id)}>
                             Complete
                           </Button>
                         )}
@@ -304,7 +319,7 @@ export function TicketDetail() {
                     <p className="text-xs text-slate-500 font-mono">{maskPhone(ticket.customer_phone)}</p>
                   </div>
                 </div>
-                <Button size="sm" variant="outline" className="w-full" onClick={() => setCallModalOpen(true)}>
+                <Button requires="ticket.update" size="sm" variant="outline" className="w-full" onClick={() => setCallModalOpen(true)}>
                   <Phone className="h-3.5 w-3.5" /> Call Customer
                 </Button>
               </CardBody>
@@ -342,7 +357,7 @@ export function TicketDetail() {
               <CardBody className="space-y-2">
                 {transitions.map((s) => (
                   <Button
-                    key={s} size="sm" variant={s === 'escalated' ? 'danger' : s === 'resolved_pending_customer_confirmation' ? 'primary' : 'secondary'}
+                    key={s} requires="ticket.update" size="sm" variant={s === 'escalated' ? 'danger' : s === 'resolved_pending_customer_confirmation' ? 'primary' : 'secondary'}
                     className="w-full justify-start"
                     onClick={() => { setPendingStatus(s); setStatusModalOpen(true) }}
                   >
@@ -373,7 +388,7 @@ export function TicketDetail() {
           </Select>
           {pendingStatus === 'resolved_pending_customer_confirmation' && (
             <p className="text-xs text-amber-400 bg-amber-950/40 border border-amber-800/40 rounded-lg px-3 py-2">
-              A confirmation SMS will be sent to {ticket.customer_name}. The ticket stays open until they reply YES.
+              A confirmation request will be sent to {ticket.customer_name}. The ticket stays open until they explicitly confirm.
             </p>
           )}
           {pendingStatus === 'escalated' && (

@@ -1,10 +1,13 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell, X, CheckCheck, AlertTriangle, ArrowUpCircle, Clock, Info } from 'lucide-react'
+import { Bell, X, CheckCheck, AlertTriangle, ArrowUpCircle, Clock, Info, Moon, Sun, LogOut, User } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useNotifications } from '@/context/NotificationContext'
+import { useTheme } from '@/context/ThemeContext'
+import { useAuth } from '@/context/AuthContext'
 import { formatTimeAgo } from '@/lib/utils'
 import { cn } from '@/lib/utils'
+import { GlobalSearch } from '@/components/layout/GlobalSearch'
 import type { Notification } from '@/context/NotificationContext'
 
 type TopBarProps = {
@@ -29,12 +32,18 @@ const notifBorder = {
 export function TopBar({ title, subtitle }: TopBarProps) {
   const navigate = useNavigate()
   const { notifications, unreadCount, markRead, markAllRead, dismiss } = useNotifications()
+  const { theme, toggle: toggleTheme } = useTheme()
+  const { user, logout } = useAuth()
   const [panelOpen, setPanelOpen] = useState(false)
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
   const bellRef = useRef<HTMLButtonElement>(null)
+  const userMenuRef = useRef<HTMLDivElement>(null)
+  const userButtonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [panelPos, setPanelPos] = useState({ top: 0, right: 0 })
+  const [userMenuPos, setUserMenuPos] = useState({ top: 0, right: 0 })
 
-  // Position panel below the bell button
+  // Position notification panel below the bell button
   useEffect(() => {
     if (panelOpen && bellRef.current) {
       const rect = bellRef.current.getBoundingClientRect()
@@ -45,25 +54,45 @@ export function TopBar({ title, subtitle }: TopBarProps) {
     }
   }, [panelOpen])
 
+  // Position user menu below the user button
+  useEffect(() => {
+    if (userMenuOpen && userButtonRef.current) {
+      const rect = userButtonRef.current.getBoundingClientRect()
+      setUserMenuPos({
+        top: rect.bottom + 8,
+        right: window.innerWidth - rect.right,
+      })
+    }
+  }, [userMenuOpen])
+
   // Close on outside click
   useEffect(() => {
-    if (!panelOpen) return
+    if (!panelOpen && !userMenuOpen) return
     function handler(e: MouseEvent) {
       if (
         panelRef.current && !panelRef.current.contains(e.target as Node) &&
-        bellRef.current && !bellRef.current.contains(e.target as Node)
+        bellRef.current && !bellRef.current.contains(e.target as Node) &&
+        userMenuRef.current && !userMenuRef.current.contains(e.target as Node) &&
+        userButtonRef.current && !userButtonRef.current.contains(e.target as Node)
       ) {
         setPanelOpen(false)
+        setUserMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
-  }, [panelOpen])
+  }, [panelOpen, userMenuOpen])
 
   function handleNotifClick(n: Notification) {
     markRead(n.id)
     setPanelOpen(false)
     if (n.link) navigate(n.link)
+  }
+
+  function handleLogout() {
+    setUserMenuOpen(false)
+    logout()
+    navigate('/login', { replace: true })
   }
 
   return (
@@ -78,6 +107,8 @@ export function TopBar({ title, subtitle }: TopBarProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          <GlobalSearch />
+
           {/* Bell */}
           <button
             ref={bellRef}
@@ -98,10 +129,42 @@ export function TopBar({ title, subtitle }: TopBarProps) {
               </span>
             )}
           </button>
+
+          {/* Theme toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-2 rounded-lg transition-colors text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )}
+          </button>
+
+          {/* User menu button */}
+          <button
+            ref={userButtonRef}
+            type="button"
+            onClick={() => setUserMenuOpen((o) => !o)}
+            className={cn(
+              'flex items-center gap-2 px-3 py-2 rounded-lg transition-colors',
+              'text-slate-400 hover:bg-slate-800 hover:text-slate-200',
+              userMenuOpen && 'bg-slate-800 text-slate-200',
+            )}
+            aria-label="User menu"
+          >
+            <div className="h-6 w-6 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold text-white shrink-0">
+              {user?.name?.charAt(0).toUpperCase() ?? 'U'}
+            </div>
+            <span className="text-sm font-medium hidden sm:inline">{user?.name}</span>
+          </button>
         </div>
       </header>
 
-      {/* Notification panel — rendered in portal so it floats above everything */}
+      {/* Notification panel */}
       {panelOpen && createPortal(
         <div
           ref={panelRef}
@@ -192,6 +255,50 @@ export function TopBar({ title, subtitle }: TopBarProps) {
               </ul>
             )}
           </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* User menu dropdown */}
+      {userMenuOpen && createPortal(
+        <div
+          ref={userMenuRef}
+          style={{ top: userMenuPos.top, right: userMenuPos.right }}
+          className="fixed z-50 w-56 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50 overflow-hidden"
+        >
+          {/* User info */}
+          <div className="px-4 py-3 border-b border-slate-800">
+            <p className="text-xs text-slate-400 font-medium">Signed in as</p>
+            <p className="text-sm font-semibold text-slate-100 mt-1">{user?.email}</p>
+            <p className="text-xs text-slate-500 mt-0.5 capitalize">{user?.role}</p>
+          </div>
+
+          {/* Menu items */}
+          <ul className="py-2">
+            <li>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/profile')
+                  setUserMenuOpen(false)
+                }}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-300 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+              >
+                <User className="h-4 w-4" />
+                My Profile
+              </button>
+            </li>
+            <li className="border-t border-slate-800">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-400 hover:text-red-300 hover:bg-red-900/20 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </li>
+          </ul>
         </div>,
         document.body,
       )}

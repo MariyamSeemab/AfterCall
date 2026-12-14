@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Users, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Users, Plus, Download } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { TopBar } from '@/components/layout/TopBar'
 import { Card } from '@/components/ui/Card'
@@ -9,6 +9,10 @@ import { Modal } from '@/components/ui/Modal'
 import { Input, Select } from '@/components/ui/Input'
 import { useToast } from '@/components/ui/Toast'
 import { mockEmployees, mockTickets } from '@/lib/mockData'
+import { downloadCsv, csvFilename } from '@/lib/csv'
+import { useUrlFilters } from '@/lib/listState'
+import { useAuth } from '@/context/AuthContext'
+import { canAccess } from '@/lib/permissions'
 import type { User, UserRole } from '@/types'
 
 const roleColor: Record<string, string> = {
@@ -21,6 +25,46 @@ export function Employees() {
   const navigate = useNavigate()
   const { success, info } = useToast()
   const [employees, setEmployees] = useState<User[]>(mockEmployees)
+  const { user: authUser } = useAuth()
+  const filters = useUrlFilters()
+  const search = filters.get('q')
+  const roleFilter = filters.get('role', 'all')
+  const activeFilter = filters.get('active', 'all')
+
+  function openTicketCount(empId: number) {
+    return mockTickets.filter(
+      (t) => t.assigned_to?.id === empId && !['closed', 'customer_confirmed'].includes(t.status),
+    ).length
+  }
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return employees.filter(
+      (e) =>
+        (!q ||
+          e.name.toLowerCase().includes(q) ||
+          e.email.toLowerCase().includes(q) ||
+          e.skills.some((s) => s.toLowerCase().includes(q))) &&
+        (roleFilter === 'all' || e.role === roleFilter) &&
+        (activeFilter === 'all' || (activeFilter === 'active' ? e.active : !e.active)),
+    )
+  }, [employees, search, roleFilter, activeFilter])
+
+  function exportCsv() {
+    if (filtered.length === 0) {
+      info('Nothing to export', 'No employees match the current filters.')
+      return
+    }
+    downloadCsv(
+      csvFilename('employees'),
+      ['Name', 'Email', 'Role', 'Status', 'Skills', 'Open Tickets'],
+      filtered.map((e) => [
+        e.name, e.email, e.role, e.active ? 'Active' : 'Inactive',
+        e.skills.join('; '), openTicketCount(e.id),
+      ]),
+    )
+    success('Export Ready', `${filtered.length} employee${filtered.length === 1 ? '' : 's'} exported.`)
+  }
   const [addOpen, setAddOpen] = useState(false)
   const [editEmp, setEditEmp] = useState<User | null>(null)
 
@@ -54,20 +98,55 @@ export function Employees() {
       <TopBar title="Employees" subtitle="Team members, skills, and ticket workload" />
       <div className="p-6 space-y-5">
 
-        <div className="flex justify-end">
-          <Button size="sm" variant="primary" onClick={() => setAddOpen(true)}>
-            <Plus className="h-4 w-4" /> Add Employee
-          </Button>
+        <div className="flex gap-3 flex-wrap items-end">
+          <Input
+            className="flex-1 min-w-48"
+            placeholder="Search by name, email, or skill…"
+            value={search}
+            onChange={(e) => filters.set('q', e.target.value)}
+          />
+          <Select value={roleFilter} onChange={(e) => filters.set('role', e.target.value)}>
+            <option value="all">All roles</option>
+            <option value="admin">Admin</option>
+            <option value="manager">Manager</option>
+            <option value="employee">Employee</option>
+          </Select>
+          <Select value={activeFilter} onChange={(e) => filters.set('active', e.target.value)}>
+            <option value="all">Active and inactive</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </Select>
         </div>
 
-        {employees.length === 0 ? (
-          <EmptyState icon={Users} title="No employees configured" />
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <span>{filtered.length} employee{filtered.length === 1 ? '' : 's'}</span>
+            {filters.hasAny && (
+              <button type="button" onClick={filters.clear} className="text-blue-400 hover:underline">
+                Clear all filters
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={exportCsv}>
+              <Download className="h-3.5 w-3.5" /> Export CSV
+            </Button>
+            <Button requiresEdit size="sm" variant="primary" onClick={() => setAddOpen(true)}>
+              <Plus className="h-4 w-4" /> Add Employee
+            </Button>
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={Users}
+            title={employees.length === 0 ? 'No employees configured' : 'No employees match'}
+            description={employees.length === 0 ? undefined : 'Try changing or clearing the filters.'}
+          />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {employees.map((emp) => {
-              const assigned = mockTickets.filter(
-                (t) => t.assigned_to?.id === emp.id && !['closed', 'customer_confirmed'].includes(t.status),
-              ).length
+            {filtered.map((emp) => {
+              const assigned = openTicketCount(emp.id)
 
               return (
                 <Card key={emp.id} className="p-5">
@@ -101,14 +180,16 @@ export function Employees() {
                   )}
 
                   <div className="mt-4 flex gap-2">
+                    {canAccess(authUser?.role, '/tickets') && (
+                      <Button
+                        size="sm" variant="outline" className="flex-1"
+                        onClick={() => navigate(`/tickets?assignee=${emp.id}`)}
+                      >
+                        View Tickets
+                      </Button>
+                    )}
                     <Button
-                      size="sm" variant="outline" className="flex-1"
-                      onClick={() => navigate(`/tickets?assignee=${emp.id}`)}
-                    >
-                      View Tickets
-                    </Button>
-                    <Button
-                      size="sm" variant="ghost"
+                      requiresEdit size="sm" variant="ghost"
                       onClick={() => toggleActive(emp.id)}
                     >
                       {emp.active ? 'Deactivate' : 'Activate'}

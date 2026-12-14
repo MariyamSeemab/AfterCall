@@ -1,5 +1,8 @@
 import { cn } from '@/lib/utils'
 import type { ButtonHTMLAttributes } from 'react'
+import { useAuth } from '@/context/AuthContext'
+import { canEdit, can } from '@/lib/permissions'
+import type { Action } from '@/lib/permissions'
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline'
 type ButtonSize = 'sm' | 'md' | 'lg'
@@ -22,6 +25,10 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant
   size?: ButtonSize
   loading?: boolean
+  /** Disables the button for read-only roles (viewer). */
+  requiresEdit?: boolean
+  /** Disables the button unless the signed-in role may perform this specific action. */
+  requires?: Action
 }
 
 export function Button({
@@ -29,11 +36,17 @@ export function Button({
   variant = 'primary',
   size = 'md',
   loading = false,
+  requiresEdit = false,
+  requires,
   className,
   disabled,
   type = 'button',
+  title,
   ...rest
 }: ButtonProps) {
+  const { user } = useAuth()
+  const readOnly =
+    (requiresEdit && !canEdit(user?.role)) || (requires !== undefined && !can(user?.role, requires))
   return (
     <button
       type={type}
@@ -46,7 +59,8 @@ export function Button({
         sizeClasses[size],
         className,
       )}
-      disabled={disabled || loading}
+      disabled={disabled || loading || readOnly}
+      title={readOnly ? 'Your role does not allow this action' : title}
       {...rest}
     >
       {loading && (

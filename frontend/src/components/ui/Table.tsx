@@ -20,6 +20,41 @@ export function Th({ children, className }: { children: React.ReactNode; classNa
   )
 }
 
+export type SortDir = 'asc' | 'desc'
+
+export function SortableTh({
+  children,
+  active,
+  dir,
+  onSort,
+  className,
+}: {
+  children: React.ReactNode
+  active: boolean
+  dir: SortDir
+  onSort: () => void
+  className?: string
+}) {
+  return (
+    <th
+      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      className={cn('px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide', className)}
+    >
+      <button
+        type="button"
+        onClick={onSort}
+        className={cn(
+          'inline-flex items-center gap-1 uppercase tracking-wide transition-colors hover:text-slate-200',
+          active ? 'text-blue-400' : 'text-slate-400',
+        )}
+      >
+        {children}
+        <span className="text-[10px] leading-none">{active ? (dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  )
+}
+
 export function Tbody({ children }: { children: React.ReactNode }) {
   return <tbody className="divide-y divide-slate-800/60">{children}</tbody>
 }

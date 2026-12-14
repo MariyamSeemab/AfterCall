@@ -1,5 +1,7 @@
 import { createContext, useContext, useState } from 'react'
 import { mockCommitments, mockEscalations, mockTickets } from '@/lib/mockData'
+import { useAuth } from '@/context/AuthContext'
+import { canAccessUrl, canViewTicket } from '@/lib/permissions'
 
 export type Notification = {
   id: string
@@ -7,6 +9,8 @@ export type Notification = {
   title: string
   message: string
   link?: string
+  /** Ticket this alert is about, used to hide it from agents who don't own the ticket. */
+  ticketId?: number
   read: boolean
   time: string
 }
@@ -37,6 +41,7 @@ function buildInitial(): Notification[] {
         title: 'Commitment Overdue',
         message: `${c.owner_name ?? 'Unassigned'}: "${c.description}" on ${c.ticket_number}`,
         link: `/tickets/${c.ticket_id}`,
+        ticketId: c.ticket_id,
         read: false,
         time: c.due_at,
       })
@@ -67,6 +72,7 @@ function buildInitial(): Notification[] {
         title: 'Awaiting Customer Confirmation',
         message: `${t.ticket_number}: ${t.summary}`,
         link: `/tickets/${t.id}`,
+        ticketId: t.id,
         read: false,
         time: t.updated_at,
       })
@@ -76,8 +82,19 @@ function buildInitial(): Notification[] {
 }
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
-  const [notifications, setNotifications] = useState<Notification[]>(buildInitial)
+  const { user } = useAuth()
+  const [all, setNotifications] = useState<Notification[]>(buildInitial)
 
+  // Only show alerts that link to a page this role can open.
+  // Agents also only get alerts about tickets assigned to them.
+  const notifications = all.filter((n) => {
+    if (n.link && !canAccessUrl(user?.role, n.link)) return false
+    if (n.ticketId !== undefined) {
+      const ticket = mockTickets.find((t) => t.id === n.ticketId)
+      return !!ticket && canViewTicket(user, ticket)
+    }
+    return true
+  })
   const unreadCount = notifications.filter((n) => !n.read).length
 
   function markRead(id: string) {

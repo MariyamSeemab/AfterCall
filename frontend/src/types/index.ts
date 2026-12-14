@@ -164,6 +164,8 @@ export type Escalation = {
   resolved_at: string | null
   assigned_manager_id: ID | null
   assigned_manager_name: string | null
+  /** True when level 3 found no available owner. The escalation stays open and senior contacts are notified. */
+  unassigned_critical?: boolean
 }
 
 export type FollowUpAttempt = {
