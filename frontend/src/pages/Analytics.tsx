@@ -1,0 +1,96 @@
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  Legend,
+} from 'recharts'
+import { TopBar } from '@/components/layout/TopBar'
+import { Card, CardHeader, CardTitle, CardBody } from '@/components/ui/Card'
+import { mockDashboardSummary } from '@/lib/mockData'
+
+const metricRows = [
+  { label: 'Recovery Contact Rate', value: mockDashboardSummary.recovery_contact_rate, format: 'pct', good: '>= 0.7' },
+  { label: 'Ticket Conversion Rate', value: mockDashboardSummary.ticket_conversion_rate, format: 'pct', good: '>= 0.85' },
+  { label: 'Commitment Fulfilment Rate', value: mockDashboardSummary.commitment_fulfilment_rate, format: 'pct', good: '>= 0.9' },
+  { label: 'Customer Confirmation Rate', value: mockDashboardSummary.customer_confirmation_rate, format: 'pct', good: '>= 0.75' },
+]
+
+function pct(v: number) { return `${Math.round(v * 100)}%` }
+
+export function Analytics() {
+  const s = mockDashboardSummary
+
+  return (
+    <div>
+      <TopBar title="Analytics" subtitle="Operational metrics and trends" />
+      <div className="p-6 space-y-6">
+        {/* Metric table */}
+        <Card>
+          <CardHeader><CardTitle>Key Metrics – This Week</CardTitle></CardHeader>
+          <CardBody>
+            <div className="space-y-3">
+              {metricRows.map((m) => (
+                <div key={m.label} className="flex items-center gap-4">
+                  <span className="text-sm text-slate-300 w-56 shrink-0">{m.label}</span>
+                  <div className="flex-1 bg-slate-800 rounded-full h-2">
+                    <div
+                      className="h-2 rounded-full bg-blue-500"
+                      style={{ width: `${Math.round(m.value * 100)}%` }}
+                    />
+                  </div>
+                  <span className="text-sm font-semibold text-slate-100 w-12 text-right">{pct(m.value)}</span>
+                  <span className="text-xs text-slate-500">target {m.good}</span>
+                </div>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
+
+        {/* Two charts */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader><CardTitle>Calls – 7 Day Trend</CardTitle></CardHeader>
+            <CardBody>
+              <ResponsiveContainer width="100%" height={240}>
+                <LineChart data={s.calls_trend}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: 8 }} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ color: '#94a3b8', fontSize: 12 }} />
+                  <Line type="monotone" dataKey="missed" name="Missed" stroke="#ef4444" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="recovered" name="Recovered" stroke="#3b82f6" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle>Tickets by Category</CardTitle></CardHeader>
+            <CardBody>
+              <ResponsiveContainer width="100%" height={240}>
+                <BarChart data={s.tickets_by_category} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis type="number" tick={{ fill: '#94a3b8', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis dataKey="category" type="category" tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} width={120} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e293b', borderRadius: 8 }} />
+                  <Bar dataKey="count" name="Tickets" fill="#3b82f6" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardBody>
+          </Card>
+        </div>
+
+        <p className="text-xs text-slate-600 text-center">
+          All metrics are calculated from demo seed data. Date range: last 7 days.
+        </p>
+      </div>
+    </div>
+  )
+}
